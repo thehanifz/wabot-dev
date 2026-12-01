@@ -3,7 +3,8 @@ const {
     useMultiFileAuthState,
     Browsers,
     DisconnectReason,
-    fetchLatestBaileysVersion
+    fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion
 } = require('@whiskeysockets/baileys');
 const path = require('path');
 const pino = require('pino');
@@ -85,14 +86,21 @@ class BaileysService {
 
         const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 
-        const { version, isLatest } = await fetchLatestBaileysVersion();
+        // fetchLatestBaileysVersion() bisa mengembalikan versi basi walau klaim isLatest: true,
+        // dan WhatsApp menolak versi basi itu dengan 405. Pakai versi live dari web.whatsapp.com.
+        let waVersion = await fetchLatestWaWebVersion();
+        if (!waVersion.isLatest || waVersion.error) {
+            logger.warn(`Gagal mengambil versi WA Web live, fallback ke fetchLatestBaileysVersion.`);
+            waVersion = await fetchLatestBaileysVersion();
+        }
+        const { version, isLatest } = waVersion;
         logger.info(`Menggunakan Baileys versi: ${version.join('.')}, Terbaru: ${isLatest}`);
 
         const sock = makeWASocket({
             version,
             auth: state,
             printQRInTerminal: false,
-            browser: Browsers.appropriate('Chrome'),
+            browser: Browsers.windows('Chrome'),
             logger: pino({ level: 'silent' }),
         });
 
@@ -150,6 +158,11 @@ class BaileysService {
                         }, delay);
                     } else {
                         logger.warn(`Koneksi untuk sesi baru ${normalizedAccountId} gagal. Menunggu tindakan pengguna.`);
+                        const failedAccount = await WhatsAppAccount.findByPk(normalizedAccountId);
+                        if (failedAccount) {
+                            await failedAccount.update({ status: 'disconnected', qrCode: null });
+                            emitToUser(failedAccount.userId, 'status-change', { accountId: normalizedAccountId, status: 'disconnected' });
+                        }
                     }
                 }
             } else if (connection === 'open') {
