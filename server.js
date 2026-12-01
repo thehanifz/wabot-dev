@@ -188,6 +188,7 @@ const authRoutes = require('./routes/auth.routes');
 const dashboardRoutes = require('./routes/dashboard.routes');
 const userRoutes = require('./routes/user.routes');
 const adminRoutes = require('./routes/admin.routes');
+const docsController = require('./controllers/docs.controller');
 const { ensureAuthenticated, ensureTermsAccepted } = require('./middleware/auth.middleware');
 
 app.use('/auth', authRoutes);
@@ -202,6 +203,9 @@ app.get('/', (req, res) => {
     }
     res.render('landing-page', { user: req.user });
 });
+
+// Panduan Pengguna (publik, tanpa login — dibuka dari landing & dropdown profil)
+app.get('/panduan', docsController.getPanduan);
 
 // === 7. ERROR HANDLING ===
 app.use((err, req, res, next) => {
