@@ -193,7 +193,7 @@ Tulis nomor dalam format **JID WhatsApp**: nomor internasional **tanpa tanda `+`
 
 Untuk grup, gunakan JID grup (`<id-grup>@g.us`).
 
-### 9.1 Kirim pesan teks — `POST /api/send`
+### 10.1 Kirim pesan teks — `POST /api/send`
 
 ```bash
 curl -X POST https://wa.thehanifz.my.id/api/send \
@@ -212,7 +212,7 @@ Respons sukses (`202`):
 { "message": "Pesan telah diterima dan ditambahkan ke antrian." }
 ```
 
-### 9.2 Kirim media lewat URL atau Base64 — `POST /api/send` (field `media`)
+### 10.2 Kirim media lewat URL atau Base64 — `POST /api/send` (field `media`)
 
 ```bash
 curl -X POST https://wa.thehanifz.my.id/api/send \
@@ -241,7 +241,7 @@ Field `media`:
 
 `text` menjadi caption bila dikirim bersama media. Pengiriman media hanya diizinkan bila **Izinkan Media** aktif di pengaturan device — bila tidak, server menjawab **403**.
 
-### 9.3 Kirim media lewat upload file — `POST /api/send-media`
+### 10.3 Kirim media lewat upload file — `POST /api/send-media`
 
 Untuk file yang diunggah langsung (multipart/form-data):
 
@@ -262,7 +262,7 @@ Respons sukses (`202`):
 
 Jenis file dikenali otomatis dari tipenya (gambar / video / audio / dokumen) dan harus termasuk dalam daftar tipe yang diizinkan device.
 
-### 9.4 Status & error API
+### 10.4 Status & error API
 
 | Kode | Arti | Yang perlu dilakukan |
 |---|---|---|
