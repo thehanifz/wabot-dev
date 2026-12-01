@@ -11,6 +11,7 @@ const pino = require('pino');
 const fs = require('fs');
 const { handleConnectionUpdate } = require('./baileys-handlers/connection.handler');
 const { handleMessageUpsert } = require('./baileys-handlers/message.handler');
+const { handleContactsUpsert } = require('./baileys-handlers/contact.handler');
 const { WhatsAppAccount, Message } = require('../models');
 const logger = require('../config/logger');
 const { emitSocketEvent, emitToUser } = require('./socket.service');
@@ -175,6 +176,25 @@ class BaileysService {
         });
 
         sock.ev.on('messages.upsert', (m) => handleMessageUpsert(m, sock, normalizedAccountId, emitSocketEvent));
+
+        // Standarisasi kontak: simpan nama kontak dari HP (contacts.upsert/update).
+        sock.ev.on('contacts.upsert', (contacts) => handleContactsUpsert(contacts, normalizedAccountId));
+        sock.ev.on('contacts.update', (contacts) => handleContactsUpsert(contacts, normalizedAccountId));
+    }
+
+    // Socket aktif untuk satu akun (dipakai resolver untuk groupMetadata / USync).
+    // null bila akun tidak terhubung saat ini.
+    static getSocket(accountId) {
+        try {
+            return sessions.get(parseAccountId(accountId)) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    static isSocketOpen(accountId) {
+        const sock = this.getSocket(accountId);
+        return !!(sock && sock.ws && sock.ws.isOpen);
     }
     
     static async disconnect(accountId) {

@@ -23,6 +23,7 @@ module.exports = (sequelize, DataTypes) => {
       sessionId: { type: DataTypes.STRING, allowNull: false },
       groupId: { type: DataTypes.STRING },
       senderId: { type: DataTypes.STRING },
+      senderName: { type: DataTypes.STRING, allowNull: true }, // snapshot pushName saat pesan masuk
       webhookSent: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       processedAt: { type: DataTypes.DATE },
       mediaUrl: { type: DataTypes.STRING }, // URL sementara di server kita

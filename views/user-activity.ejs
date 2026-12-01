@@ -49,7 +49,7 @@
                   <% if (item.type === 'outgoing') { %>
                   <span class="badge badge-success badge-xs">Outgoing</span>
                   <span class="text-sm text-base-content/80 truncate">
-                    ke <span class="font-mono"><%= item.data.recipient %></span>
+                    ke <span title="<%= item.displayTitle || item.data.recipient %>"><%= item.displayLabel || item.data.recipient %></span>
                     <% const p = item.data.payload || {}; %>
                     <% const previewText = p.text || p.message; %>
                     <% if (previewText) { %> — "<%= String(previewText).substring(0, 40) %><%= previewText.length > 40 ? '…' : '' %>"<% } else if (p.media) { %> [Media]<% } %>
@@ -57,7 +57,7 @@
                   <% } else if (item.type === 'incoming') { %>
                   <span class="badge badge-info badge-xs">Incoming</span>
                   <span class="text-sm text-base-content/80 truncate">
-                    dari <span class="font-mono"><%= item.data.from || item.data.sender || '—' %></span>
+                    dari <span title="<%= item.displayTitle || '' %>"><%= item.displayLabel || item.data.from || item.data.sender || '—' %></span>
                     <% const incomingText = item.data.content; %>
                     <% if (incomingText) { %> — "<%= String(incomingText).substring(0, 40) %><%= String(incomingText).length > 40 ? '…' : '' %>"<% } else if (item.data.mediaUrl) { %> [Media]<% } %>
                   </span>

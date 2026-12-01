@@ -5,6 +5,7 @@ const {
   updateSessionLimit,
 } = require('../controllers/user.controller');
 const userPagesController = require('../controllers/userPages.controller');
+const contactPagesController = require('../controllers/contactPages.controller');
 const { ensureAuthenticated, hasRole } = require('../middleware/auth.middleware');
 
 // ─── Admin-only: user management ─────────────────────────────────────────────
@@ -19,6 +20,13 @@ router.post('/devices',    ensureAuthenticated, userPagesController.createDevice
 router.get('/devices',     ensureAuthenticated, userPagesController.getDevices);
 router.get('/messages',    ensureAuthenticated, userPagesController.getMessages);
 router.get('/activity',    ensureAuthenticated, userPagesController.getActivity);
+
+// ─── Kontak (standarisasi nama pengirim/grup) ───────────────────────────────
+router.get('/contacts',           ensureAuthenticated, contactPagesController.getContacts);
+router.post('/contacts',          ensureAuthenticated, contactPagesController.createContact);
+router.post('/contacts/:id',      ensureAuthenticated, contactPagesController.updateContact);
+router.post('/contacts/:id/delete', ensureAuthenticated, contactPagesController.deleteContact);
+
 router.get('/profile',     ensureAuthenticated, userPagesController.getProfile);
 router.post('/profile',    ensureAuthenticated, userPagesController.updateProfile);
 

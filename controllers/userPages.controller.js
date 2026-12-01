@@ -3,6 +3,8 @@ const { WhatsAppAccount, OutgoingMessage, Message, User } = require('../models')
 const { Op } = require('sequelize');
 const bcrypt = require('bcryptjs');
 const { generateSessionId } = require('../services/session-id.service');
+const { resolveMany, composeMessageLabel } = require('../services/contact-resolver');
+const BaileysService = require('../services/baileys.service');
 const logger = require('../config/logger');
 const PAGE_SIZE = 20;
 
@@ -133,10 +135,23 @@ exports.getMessages = async (req, res, next) => {
       paginationPages.push(number);
     });
 
+    // Standarisasi nama: ganti JID mentah (recipient) dengan label kontak.
+    const recipientLabels = await resolveMany(
+      outgoingMessages.map((m) => ({ jid: m.recipient, accountId: m.accountId })),
+      req.user.id,
+      (accountId) => BaileysService.getSocket(accountId)
+    );
+    const messageLabels = new Map();
+    outgoingMessages.forEach((m) => {
+      const resolved = recipientLabels.get(m.recipient);
+      messageLabels.set(m.id, resolved || { label: m.recipient, title: m.recipient, raw: m.recipient });
+    });
+
     res.render('user-messages', {
       title: 'Messages',
       user: req.user,
       outgoingMessages,
+      messageLabels,
       userAccounts,
       currentPage: page,
       totalPages,
@@ -248,6 +263,37 @@ exports.getActivity = async (req, res, next) => {
     ]
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
       .slice((page - 1) * ACTIVITY_PAGE_SIZE, page * ACTIVITY_PAGE_SIZE);
+
+    // Standarisasi nama: ganti JID mentah dengan label kontak
+    // ("Nama Grup — Nama Pengirim" untuk pesan grup, nama/nomor untuk lainnya).
+    // JID mentah tetap disimpan di displayTitle (tooltip) supaya tidak ada info hilang.
+    const labelEntries = [];
+    feed.forEach((item) => {
+      if (item.type === 'incoming') {
+        const d = item.data;
+        if (d.groupId) labelEntries.push({ jid: d.groupId, accountId: d.accountId });
+        const senderKey = d.senderId || d.from;
+        if (senderKey) labelEntries.push({ jid: senderKey, accountId: d.accountId, senderName: d.senderName });
+      } else if (item.type === 'outgoing') {
+        labelEntries.push({ jid: item.data.recipient, accountId: item.data.accountId });
+      }
+    });
+    const labels = await resolveMany(
+      labelEntries,
+      req.user.id,
+      (accountId) => BaileysService.getSocket(accountId)
+    );
+    feed.forEach((item) => {
+      if (item.type === 'incoming') {
+        const { label, title } = composeMessageLabel(item.data, labels);
+        item.displayLabel = label;
+        item.displayTitle = title;
+      } else if (item.type === 'outgoing') {
+        const resolved = labels.get(item.data.recipient);
+        item.displayLabel = resolved ? resolved.label : item.data.recipient;
+        item.displayTitle = resolved ? resolved.title : item.data.recipient;
+      }
+    });
 
     const paginationPages = [];
     const visiblePages = [...new Set([1, page - 1, page, page + 1, totalPages])]

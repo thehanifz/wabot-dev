@@ -6,6 +6,7 @@ const fs = require('fs');
 const mime = require('mime-types');
 const { sendWebhook } = require('../webhook.service');
 const { emitToUser } = require('../socket.service');
+const { upsertContact } = require('../contact.service');
 
 const messageQueue = [];
 let isProcessingQueue = false;
@@ -375,9 +376,30 @@ const handleMessageUpsert = async (m, sock, accountId, emitSocketEvent) => {
             mediaOriginalName: mediaOriginalName,
             groupId: isGroupMessage ? msg.key.remoteJid : null,
             senderId: sender || null,
+            senderName: msg.pushName || null, // snapshot nama pengirim saat pesan masuk
             webhookSent: false,
             processedAt: null,
         };
+
+        // Standarisasi kontak: petakan pengirim (+ grup) ke tabel Contacts.
+        // Fire-and-forget — upsertContact tidak pernah throw, jadi tidak
+        // mengganggu antrean pesan bila gagal.
+        if (sender) {
+            upsertContact({
+                userId: account.userId,
+                jid: sender,
+                name: msg.pushName || null,
+                source: 'pushName',
+            });
+        }
+        if (isGroupMessage) {
+            upsertContact({
+                userId: account.userId,
+                jid: msg.key.remoteJid,
+                type: 'group',
+                source: 'group-metadata',
+            });
+        }
 
         messageQueue.push({ messageData, accountId, timestamp: Date.now() });
         processMessageQueue(emitSocketEvent, accountId);

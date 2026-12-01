@@ -30,6 +30,13 @@
   </li>
 
   <li>
+    <a href="/users/contacts" class="gap-3 rounded-xl <%= (typeof currentPath !== 'undefined' && (currentPath === '/users/contacts' || currentPath.startsWith('/users/contacts'))) ? 'active' : '' %>">
+      <i data-lucide="users" class="w-4 h-4"></i>
+      Kontak
+    </a>
+  </li>
+
+  <li>
     <a href="/users/messages" class="gap-3 rounded-xl <%= (typeof currentPath !== 'undefined' && currentPath === '/users/messages') ? 'active' : '' %>">
       <i data-lucide="message-square" class="w-4 h-4"></i>
       Messages

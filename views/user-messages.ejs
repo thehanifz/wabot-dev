@@ -54,7 +54,8 @@
                 <% const payload = msg.payload || {}; %>
                 <% const preview = payload.text || payload.message || (payload.media ? '[Media]' : '—'); %>
                 <tr class="hover:bg-base-50">
-                  <td class="font-mono text-xs text-base-content/80"><%= msg.recipient %></td>
+                  <% const _lbl = (typeof messageLabels !== 'undefined' && messageLabels.get(msg.id)) || { label: msg.recipient, title: msg.recipient }; %>
+                  <td class="text-xs text-base-content/80" title="<%= _lbl.title || msg.recipient %>"><%= _lbl.label || msg.recipient %></td>
                   <td class="text-sm max-w-xs">
                     <span class="truncate block" title="<%= preview %>"><%= String(preview).substring(0, 60) %><%= String(payload.text || payload.message || '').length > 60 ? '…' : '' %></span>
                   </td>

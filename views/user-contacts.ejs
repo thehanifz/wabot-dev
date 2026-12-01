@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="wabot">
+<head><%- include('partials/core/head', { title: 'Kontak' }) %></head>
+<body class="bg-base-200 min-h-screen">
+<div class="drawer lg:drawer-open">
+  <input id="app-drawer" type="checkbox" class="drawer-toggle" />
+  <div class="drawer-content flex flex-col min-h-screen">
+    <%- include('partials/nav/topbar-app') %>
+    <main class="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6">
+      <%- include('partials/core/flash-alert') %>
+      <%- include('partials/core/page-header', {
+        pageTitle: 'Kontak',
+        pageSubtitle: 'Nama pengirim & grup dari nomor WhatsApp Anda. Nama diisi otomatis dari kontak HP, pushName, atau USync — ubah manual di sini, nama manual tidak akan ditimpa otomatis.'
+      }) %>
+
+      <!-- Tambah manual -->
+      <div class="card bg-base-100 border border-base-300/70 shadow-sm mb-4">
+        <div class="card-body p-5">
+          <h2 class="font-semibold text-sm mb-3">Tambah / petakan manual</h2>
+          <form method="POST" action="/users/contacts" class="flex flex-col sm:flex-row gap-2">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="text" name="jid" required placeholder="JID — mis. 62812xxxx@s.whatsapp.net / 12345@lid / 12036xxxx@g.us" class="input input-sm input-bordered flex-1 font-mono">
+            <input type="text" name="name" required placeholder="Nama" class="input input-sm input-bordered sm:w-64">
+            <button type="submit" class="btn btn-sm btn-primary gap-2"><i data-lucide="plus" class="w-4 h-4"></i>Simpan</button>
+          </form>
+          <p class="text-xs text-base-content/50 mt-2">Bila JID sudah ada, namanya diperbarui dan ditandai manual.</p>
+        </div>
+      </div>
+
+      <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+        <div class="card-body p-5">
+          <!-- Filter -->
+          <div class="flex flex-col sm:flex-row gap-3 mb-5">
+            <form method="GET" action="/users/contacts" class="flex gap-2 flex-wrap">
+              <input type="text" name="q" value="<%= filterQ %>" placeholder="Cari nama / JID / nomor…" class="input input-sm input-bordered w-64">
+              <select name="type" class="select select-sm select-bordered" onchange="this.form.submit()">
+                <option value="" <%= filterType === '' ? 'selected' : '' %>>Semua Tipe</option>
+                <option value="contact" <%= filterType === 'contact' ? 'selected' : '' %>>Kontak</option>
+                <option value="group" <%= filterType === 'group' ? 'selected' : '' %>>Grup</option>
+              </select>
+              <select name="source" class="select select-sm select-bordered" onchange="this.form.submit()">
+                <option value="" <%= filterSource === '' ? 'selected' : '' %>>Semua Sumber</option>
+                <option value="manual" <%= filterSource === 'manual' ? 'selected' : '' %>>Manual</option>
+                <option value="pushName" <%= filterSource === 'pushName' ? 'selected' : '' %>>PushName</option>
+                <option value="contacts-event" <%= filterSource === 'contacts-event' ? 'selected' : '' %>>Kontak HP</option>
+                <option value="usync" <%= filterSource === 'usync' ? 'selected' : '' %>>USync</option>
+                <option value="group-metadata" <%= filterSource === 'group-metadata' ? 'selected' : '' %>>Info Grup</option>
+              </select>
+              <button type="submit" class="btn btn-sm btn-ghost">Filter</button>
+            </form>
+            <div class="ml-auto text-xs text-base-content/50 self-center">
+              <%= totalCount %> kontak ditemukan
+            </div>
+          </div>
+
+          <% if (contacts && contacts.length > 0) { %>
+          <div class="overflow-x-auto">
+            <table class="table table-sm">
+              <thead>
+                <tr class="text-xs text-base-content/50">
+                  <th>Nama</th>
+                  <th>JID</th>
+                  <th>No. HP</th>
+                  <th>Tipe</th>
+                  <th>Sumber</th>
+                  <th>Terakhir Terlihat</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% contacts.forEach(c => { %>
+                <tr class="hover:bg-base-50">
+                  <td class="text-sm font-medium">
+                    <%= c.name || '—' %>
+                  </td>
+                  <td class="font-mono text-xs text-base-content/80 max-w-[220px] truncate" title="<%= c.jid %>"><%= c.jid %></td>
+                  <td class="text-xs text-base-content/80 font-mono"><%= c.phone || '—' %></td>
+                  <td>
+                    <% if (c.type === 'group') { %>
+                    <span class="badge badge-info badge-sm">Grup</span>
+                    <% } else { %>
+                    <span class="badge badge-neutral badge-sm">Kontak</span>
+                    <% } %>
+                  </td>
+                  <td>
+                    <% if (c.source === 'manual') { %>
+                    <span class="badge badge-success badge-sm">Manual</span>
+                    <% } else if (c.source === 'contacts-event') { %>
+                    <span class="badge badge-sm">Kontak HP</span>
+                    <% } else if (c.source === 'usync') { %>
+                    <span class="badge badge-sm">USync</span>
+                    <% } else if (c.source === 'group-metadata') { %>
+                    <span class="badge badge-sm">Info Grup</span>
+                    <% } else { %>
+                    <span class="badge badge-sm">PushName</span>
+                    <% } %>
+                  </td>
+                  <td class="text-xs text-base-content/50 whitespace-nowrap">
+                    <%= c.lastSeenAt ? new Date(c.lastSeenAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '—' %>
+                  </td>
+                  <td class="whitespace-nowrap">
+                    <form method="POST" action="/users/contacts/<%= c.id %>" class="inline-flex gap-1">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                      <input type="text" name="name" value="<%= c.name || '' %>" placeholder="Nama baru" class="input input-xs input-bordered w-32">
+                      <button type="submit" class="btn btn-xs btn-ghost" title="Simpan nama (jadi manual)">Simpan</button>
+                    </form>
+                    <form method="POST" action="/users/contacts/<%= c.id %>/delete" class="inline" onsubmit="return confirm('Hapus kontak ini? Tampilannya kembali ke nama/nomor otomatis.')">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                      <button type="submit" class="btn btn-xs btn-ghost text-error" title="Hapus">Hapus</button>
+                    </form>
+                  </td>
+                </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Pagination -->
+          <% if (totalCount > 0) { %>
+          <div class="mt-5 flex flex-col gap-3 border-t border-base-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p class="text-xs text-base-content/55">
+              Menampilkan <span class="font-semibold text-base-content/75"><%= (currentPage - 1) * pageSize + 1 %>–<%= Math.min(currentPage * pageSize, totalCount) %></span>
+              dari <span class="font-semibold text-base-content/75"><%= totalCount %></span> kontak
+            </p>
+            <% if (totalPages > 1) { %>
+            <nav class="join mx-auto sm:mx-0" aria-label="Navigasi halaman kontak">
+              <% if (currentPage > 1) { %>
+              <a href="/users/contacts?page=<%= currentPage - 1 %>&q=<%= encodeURIComponent(filterQ) %>&type=<%= encodeURIComponent(filterType) %>&source=<%= encodeURIComponent(filterSource) %>"
+                 class="join-item btn btn-sm btn-ghost" aria-label="Halaman sebelumnya" title="Sebelumnya">‹</a>
+              <% } else { %>
+              <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">‹</span>
+              <% } %>
+              <% paginationPages.forEach(item => { %>
+                <% if (item === 'ellipsis') { %>
+                <span class="join-item btn btn-sm btn-ghost btn-disabled px-2" aria-hidden="true">…</span>
+                <% } else { %>
+                <a href="/users/contacts?page=<%= item %>&q=<%= encodeURIComponent(filterQ) %>&type=<%= encodeURIComponent(filterType) %>&source=<%= encodeURIComponent(filterSource) %>"
+                   class="join-item btn btn-sm <%= currentPage === item ? 'btn-primary' : 'btn-ghost' %>"
+                   <% if (currentPage === item) { %>aria-current="page"<% } %>><%= item %></a>
+                <% } %>
+              <% }) %>
+              <% if (currentPage < totalPages) { %>
+              <a href="/users/contacts?page=<%= currentPage + 1 %>&q=<%= encodeURIComponent(filterQ) %>&type=<%= encodeURIComponent(filterType) %>&source=<%= encodeURIComponent(filterSource) %>"
+                 class="join-item btn btn-sm btn-ghost" aria-label="Halaman berikutnya" title="Berikutnya">›</a>
+              <% } else { %>
+              <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">›</span>
+              <% } %>
+            </nav>
+            <% } %>
+          </div>
+          <% } %>
+
+          <% } else { %>
+          <%- include('partials/core/empty-state', {
+            emptyIcon: 'users',
+            emptyTitle: 'Belum ada kontak',
+            emptyDesc: 'Kontak terisi otomatis dari pesan masuk dan kontak HP. Tambahkan manual lewat form di atas.'
+          }) %>
+          <% } %>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div class="drawer-side z-40">
+    <label for="app-drawer" aria-label="close sidebar" class="drawer-overlay"></label>
+    <%- include('partials/nav/sidebar-user') %>
+  </div>
+</div>
+<%- include('partials/core/scripts', { loadSocketIO: false }) %>
+</body>
+</html>

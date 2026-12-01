@@ -20,6 +20,7 @@ const { startQueueWorker } = require('./services/queue.service');
 const { apiLimiter } = require('./middleware/rateLimiter.middleware');
 const { initSettings } = require('./services/setting.service');
 const { waitForDatabaseReady } = require('./services/db-health-check.service');
+const { runMigrations } = require('./services/migration.service');
 const { startMessageLogCleanup } = require('./services/message-retention.service');
 
 const app = express();
@@ -272,9 +273,11 @@ const cleanupOldFiles = () => {
 // === 9. START SERVER & DATABASE ===
 const PORT = process.env.PORT || 3000;
 
-waitForDatabaseReady(sequelize).then(() => sequelize.sync({ alter: true })).then(async () => {
+// Migrasi adalah satu-satunya sumber kebenaran skema (menggantikan
+// sequelize.sync({ alter: true })). Dijalankan otomatis saat boot.
+waitForDatabaseReady(sequelize).then(() => runMigrations(sequelize)).then(async () => {
 
-    logger.info('✅ Database Synced (alter: true)');
+    logger.info('✅ Migrasi database selesai — skema terbaru.');
 
     sessionStore.sync();
 
