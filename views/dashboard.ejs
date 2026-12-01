@@ -34,6 +34,8 @@
           <%- include('partials/dashboard-user/quick-actions') %>
         </div>
       </div>
+
+      <%- include('partials/core/confirm-modal') %>
     </main>
   </div>
 
@@ -43,5 +45,84 @@
   </div>
 </div>
 <%- include('partials/core/scripts', { loadSocketIO: true }) %>
+
+<script>
+  // ─── confirmDisconnect / confirmCancel — sama seperti di My Devices ───────
+  window.confirmDisconnect = function(button) {
+    const accountId = button.dataset.accountId;
+    const accountName = button.dataset.accountName;
+    window.dispatchEvent(new CustomEvent('open-confirm-modal', {
+      detail: {
+        title: 'Disconnect Device',
+        message: 'Yakin ingin memutuskan koneksi WhatsApp "' + accountName + '"?',
+        confirmLabel: 'Ya',
+        cancelLabel: 'Tidak',
+        formId: 'dash-disconnect-form-' + accountId
+      }
+    }));
+  };
+
+  window.confirmCancel = function(button) {
+    const accountId = button.dataset.accountId;
+    const accountName = button.dataset.accountName;
+    window.dispatchEvent(new CustomEvent('open-confirm-modal', {
+      detail: {
+        title: 'Batalkan Koneksi',
+        message: 'Yakin ingin membatalkan percobaan koneksi WhatsApp "' + accountName + '"?',
+        confirmLabel: 'Ya, Batalkan',
+        cancelLabel: 'Tidak',
+        formId: 'dash-cancel-form-' + accountId
+      }
+    }));
+  };
+
+  // ─── B-05: Live update status device di Dashboard via socket.io ──────────
+  const setDashDeviceState = (accountId, status) => {
+    const badge = document.getElementById('dash-status-' + accountId);
+    const connectForm = document.getElementById('dash-connect-form-' + accountId);
+    const disconnectForm = document.getElementById('dash-disconnect-form-' + accountId);
+    const cancelForm = document.getElementById('dash-cancel-form-' + accountId);
+    const qrHint = document.getElementById('dash-qr-hint-' + accountId);
+    const connectLabel = connectForm ? connectForm.querySelector('.dash-connect-label') : null;
+
+    if (badge) {
+      const states = {
+        connected: ['badge badge-success badge-sm gap-1', '● Connected'],
+        connecting: ['badge badge-warning badge-sm', 'Menghubungkan…'],
+        'qr-code': ['badge badge-warning badge-sm', 'QR siap'],
+        disconnected: ['badge badge-error badge-sm', 'Disconnected']
+      };
+      const [className, label] = states[status] || ['badge badge-ghost badge-sm', status];
+      badge.className = className;
+      badge.textContent = label;
+    }
+
+    if (connectForm) connectForm.classList.toggle('hidden', status !== 'disconnected');
+    if (disconnectForm) disconnectForm.classList.toggle('hidden', status !== 'connected');
+    if (cancelForm) cancelForm.classList.toggle('hidden', !(status === 'connecting' || status === 'qr-code'));
+    if (qrHint) qrHint.classList.toggle('hidden', status !== 'qr-code');
+    if (connectLabel && status === 'disconnected') {
+      connectLabel.textContent = connectLabel.dataset.everConnected === '1' ? 'Reconnect' : 'Connect';
+    }
+
+    // Perbarui KPI "Device Aktif" agar ikut berubah live
+    const kpiActive = document.getElementById('kpi-active-devices');
+    if (kpiActive) {
+      const connectedCount = Array.from(document.querySelectorAll('[id^="dash-status-"]'))
+        .filter(b => b.textContent.trim() === '● Connected').length;
+      kpiActive.textContent = connectedCount;
+    }
+  };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    if (typeof socket !== 'undefined') {
+      socket.on('qr-code', data => setDashDeviceState(data.accountId, 'qr-code'));
+      socket.on('status-change', data => setDashDeviceState(data.accountId, data.status));
+      socket.on('device-states', devices => {
+        devices.forEach(device => setDashDeviceState(device.id, device.status));
+      });
+    }
+  });
+</script>
 </body>
 </html>

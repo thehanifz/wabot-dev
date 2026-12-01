@@ -1,5 +1,5 @@
 <%# dashboard-user/device-table.ejs %>
-<%# Variabel dari controller: sessions (array of {sessionId, name, status, phoneNumber}) %>
+<%# Variabel dari controller: sessions (array of {id, sessionId, name, status, lastConnectedAt}), csrfToken %>
 <div class="card bg-base-100 border border-base-300/70 shadow-sm">
   <div class="card-body p-5">
     <div class="flex items-center justify-between mb-4">
@@ -15,7 +15,6 @@
         <thead>
           <tr class="text-xs text-base-content/50">
             <th>Nama / Session</th>
-            <th>Nomor</th>
             <th>Status</th>
             <th class="text-right">Aksi</th>
           </tr>
@@ -27,20 +26,44 @@
               <div class="font-medium text-sm text-base-content"><%= session.name || session.sessionId %></div>
               <div class="text-xs text-base-content/40"><%= session.sessionId %></div>
             </td>
-            <td class="text-sm text-base-content/70"><%= session.phoneNumber || '—' %></td>
             <td>
               <% if (session.status === 'connected') { %>
-              <span class="badge badge-success badge-sm gap-1">
+              <span class="badge badge-success badge-sm gap-1" id="dash-status-<%= session.id %>">
                 <span class="w-1.5 h-1.5 rounded-full bg-current inline-block"></span> Connected
               </span>
               <% } else if (session.status === 'disconnected') { %>
-              <span class="badge badge-error badge-sm">Disconnected</span>
+              <span class="badge badge-error badge-sm" id="dash-status-<%= session.id %>">Disconnected</span>
               <% } else { %>
-              <span class="badge badge-warning badge-sm"><%= session.status || 'Unknown' %></span>
+              <span class="badge badge-warning badge-sm" id="dash-status-<%= session.id %>"><%= session.status || 'Unknown' %></span>
               <% } %>
             </td>
-            <td class="text-right">
-              <a href="/users/devices/<%= session.sessionId %>" class="btn btn-ghost btn-xs">Detail</a>
+            <td class="text-right whitespace-nowrap">
+              <!-- Connect / Reconnect -->
+              <form id="dash-connect-form-<%= session.id %>" method="POST" action="/dashboard/accounts/connect/<%= session.id %>" class="inline-block <%= session.status === 'disconnected' ? '' : 'hidden' %>">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button class="btn btn-success btn-xs gap-1">
+                  <i data-lucide="plug" class="w-3 h-3"></i>
+                  <span class="dash-connect-label" data-ever-connected="<%= session.lastConnectedAt ? '1' : '0' %>"><%= session.lastConnectedAt ? 'Reconnect' : 'Connect' %></span>
+                </button>
+              </form>
+              <!-- Disconnect -->
+              <form id="dash-disconnect-form-<%= session.id %>" method="POST" action="/dashboard/accounts/disconnect/<%= session.id %>" class="inline-block <%= session.status === 'connected' ? '' : 'hidden' %>">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button type="button" class="btn btn-outline btn-xs gap-1" data-account-id="<%= session.id %>" data-account-name="<%= session.name %>" onclick="confirmDisconnect(this)">
+                  <i data-lucide="plug-zap" class="w-3 h-3"></i> Disconnect
+                </button>
+              </form>
+              <!-- Batal (saat connecting / qr-code) -->
+              <form id="dash-cancel-form-<%= session.id %>" method="POST" action="/dashboard/accounts/disconnect/<%= session.id %>" class="inline-block <%= (session.status === 'connecting' || session.status === 'qr-code') ? '' : 'hidden' %>">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button type="button" class="btn btn-warning btn-xs gap-1" data-account-id="<%= session.id %>" data-account-name="<%= session.name %>" onclick="confirmCancel(this)">
+                  <i data-lucide="x" class="w-3 h-3"></i> Batal
+                </button>
+              </form>
+              <!-- Hint QR -->
+              <a id="dash-qr-hint-<%= session.id %>" href="/users/devices" class="btn btn-ghost btn-xs gap-1 <%= session.status === 'qr-code' ? '' : 'hidden' %>">
+                <i data-lucide="qr-code" class="w-3 h-3"></i> QR siap — scan di My Devices
+              </a>
             </td>
           </tr>
           <% }) %>

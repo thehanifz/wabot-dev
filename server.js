@@ -177,6 +177,8 @@ app.use((req, res, next) => {
     res.locals.error = req.flash('error');
     res.locals.user = req.user || null;
     res.locals.adminContactInfo = process.env.ADMIN_CONTACT_INFO;
+    // B-10: path halaman aktif untuk active-state di sidebar
+    res.locals.currentPath = req.path;
     next();
 });
 

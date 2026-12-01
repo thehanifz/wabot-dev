@@ -8,7 +8,7 @@
         <span class="text-xs font-medium text-base-content/50 uppercase tracking-wide">Device Aktif</span>
         <div class="bg-success/10 rounded-lg p-1.5"><i data-lucide="smartphone" class="w-4 h-4 text-success"></i></div>
       </div>
-      <p class="text-2xl font-bold text-base-content">
+      <p class="text-2xl font-bold text-base-content" id="kpi-active-devices">
         <%= typeof sessions !== 'undefined' ? sessions.filter(s => s.status === 'connected').length : 0 %>
       </p>
       <p class="text-xs text-base-content/40 mt-1">dari <%= typeof sessions !== 'undefined' ? sessions.length : 0 %> total device</p>
@@ -50,7 +50,7 @@
       <p class="text-2xl font-bold text-base-content">
         <%= typeof uptime !== 'undefined' ? uptime : '—' %>
       </p>
-      <p class="text-xs text-base-content/40 mt-1">device uptime</p>
+      <p class="text-xs text-base-content/40 mt-1">server uptime</p>
     </div>
   </div>
 

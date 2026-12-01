@@ -13,10 +13,12 @@ exports.getDevices = async (req, res, next) => {
       where: { userId: req.user.id },
       order: [['createdAt', 'DESC']]
     });
+    const sessionLimit = req.user.sessionLimit || 1;
     res.render('user-devices', {
       title: 'My Devices',
       user: req.user,
       devices,
+      canAddAccount: devices.length < sessionLimit,
       csrfToken: req.csrfToken(),
       messages: req.flash()
     });
@@ -102,8 +104,14 @@ exports.getMessages = async (req, res, next) => {
     });
     const accountIds = userAccounts.map(a => a.id);
 
+    // B-11: filter per-device (hanya ID milik user yang valid)
+    const requestedAccount = req.query.account || '';
+    const parsedAccountId = /^\d+$/.test(String(requestedAccount)) ? parseInt(requestedAccount, 10) : null;
+    const filterAccountId = parsedAccountId !== null && accountIds.includes(parsedAccountId) ? parsedAccountId : '';
+
     const where = { accountId: { [Op.in]: accountIds } };
     if (status) where.status = status;
+    if (filterAccountId !== '') where.accountId = filterAccountId;
 
     const count = await OutgoingMessage.count({ where });
     const totalPages = Math.ceil(count / PAGE_SIZE);
@@ -129,12 +137,14 @@ exports.getMessages = async (req, res, next) => {
       title: 'Messages',
       user: req.user,
       outgoingMessages,
+      userAccounts,
       currentPage: page,
       totalPages,
       totalCount: count,
       pageSize: PAGE_SIZE,
       paginationPages,
       filterStatus: status,
+      filterAccountId,
       csrfToken: req.csrfToken(),
       messages: req.flash()
     });
@@ -145,37 +155,119 @@ exports.getMessages = async (req, res, next) => {
 };
 
 // ─── GET /users/activity ──────────────────────────────────────────────────────
+// B-07/B-12: feed pesan masuk + keluar (dengan isi) + peristiwa device,
+// dengan filter tipe dan pagination 20/halaman.
+const ACTIVITY_PAGE_SIZE = 20;
 exports.getActivity = async (req, res, next) => {
   try {
+    const requestedPage = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const requestedType = req.query.type || '';
+    const typeFilter = ['incoming', 'outgoing', 'system'].includes(requestedType) ? requestedType : '';
+
     const userAccounts = await WhatsAppAccount.findAll({
       where: { userId: req.user.id },
-      attributes: ['id', 'name', 'sessionId']
+      attributes: ['id', 'name', 'sessionId', 'status', 'lastConnectedAt', 'updatedAt']
     });
     const accountIds = userAccounts.map(a => a.id);
 
-    const outgoing = await OutgoingMessage.findAll({
+    // Peristiwa device (diturunkan dari data akun — tanpa tabel/event baru):
+    // satu peristiwa terakhir per device dari status + lastConnectedAt/updatedAt.
+    const systemEvents = userAccounts.map((acc) => {
+      const status = acc.status || 'disconnected';
+      if (status === 'connected') {
+        return {
+          type: 'system',
+          data: {
+            kind: 'device_connected',
+            deviceName: acc.name,
+            message: `Device "${acc.name}" terhubung`,
+          },
+          createdAt: acc.lastConnectedAt || acc.updatedAt,
+        };
+      }
+      if (status === 'connecting' || status === 'qr-code') {
+        return {
+          type: 'system',
+          data: {
+            kind: 'device_connecting',
+            deviceName: acc.name,
+            message: `Device "${acc.name}" sedang menghubungkan…`,
+          },
+          createdAt: acc.updatedAt,
+        };
+      }
+      if (acc.lastConnectedAt) {
+        return {
+          type: 'system',
+          data: {
+            kind: 'device_disconnected',
+            deviceName: acc.name,
+            message: `Device "${acc.name}" terputus`,
+          },
+          createdAt: acc.lastConnectedAt,
+        };
+      }
+      return null;
+    }).filter(Boolean);
+
+    // Total untuk pagination (per tipe, supaya filter konsisten)
+    const [outgoingTotal, incomingTotal] = await Promise.all([
+      OutgoingMessage.count({ where: { accountId: { [Op.in]: accountIds } } }),
+      Message.count({ where: { accountId: { [Op.in]: accountIds } } }),
+    ]);
+    const systemTotal = systemEvents.length;
+    let totalCount = outgoingTotal + incomingTotal + systemTotal;
+    if (typeFilter === 'outgoing') totalCount = outgoingTotal;
+    if (typeFilter === 'incoming') totalCount = incomingTotal;
+    if (typeFilter === 'system') totalCount = systemTotal;
+
+    const totalPages = Math.ceil(totalCount / ACTIVITY_PAGE_SIZE);
+    const page = totalPages ? Math.min(requestedPage, totalPages) : 1;
+    // Ambil jendela per tipe selebar halaman yang diminta, supaya gabungan
+    // yang diurutkan tetap benar sampai halaman aktif.
+    const perTypeLimit = page * ACTIVITY_PAGE_SIZE;
+
+    const outgoing = typeFilter === 'incoming' || typeFilter === 'system' ? [] : await OutgoingMessage.findAll({
       where: { accountId: { [Op.in]: accountIds } },
       include: [{ model: WhatsAppAccount, attributes: ['name', 'sessionId'] }],
       order: [['createdAt', 'DESC']],
-      limit: 50
+      limit: perTypeLimit
     });
 
-    const incoming = await Message.findAll({
+    const incoming = typeFilter === 'outgoing' || typeFilter === 'system' ? [] : await Message.findAll({
       where: { accountId: { [Op.in]: accountIds } },
       include: [{ model: WhatsAppAccount, attributes: ['name', 'sessionId'] }],
       order: [['createdAt', 'DESC']],
-      limit: 50
+      limit: perTypeLimit
     });
 
     const feed = [
       ...outgoing.map(m => ({ type: 'outgoing', data: m, createdAt: m.createdAt })),
-      ...incoming.map(m => ({ type: 'incoming', data: m, createdAt: m.createdAt }))
-    ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 50);
+      ...incoming.map(m => ({ type: 'incoming', data: m, createdAt: m.createdAt })),
+      ...(typeFilter === '' || typeFilter === 'system' ? systemEvents : []),
+    ]
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice((page - 1) * ACTIVITY_PAGE_SIZE, page * ACTIVITY_PAGE_SIZE);
+
+    const paginationPages = [];
+    const visiblePages = [...new Set([1, page - 1, page, page + 1, totalPages])]
+      .filter(number => number >= 1 && number <= totalPages)
+      .sort((a, b) => a - b);
+    visiblePages.forEach((number, index) => {
+      if (index > 0 && number - visiblePages[index - 1] > 1) paginationPages.push('ellipsis');
+      paginationPages.push(number);
+    });
 
     res.render('user-activity', {
       title: 'Activity',
       user: req.user,
       feed,
+      currentPage: page,
+      totalPages,
+      totalCount,
+      pageSize: ACTIVITY_PAGE_SIZE,
+      paginationPages,
+      filterType: typeFilter,
       csrfToken: req.csrfToken(),
       messages: req.flash()
     });

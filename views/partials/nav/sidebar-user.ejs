@@ -1,5 +1,6 @@
 <%# nav/sidebar-user.ejs — Sidebar navigasi untuk role user/operator %>
-<%# Variabel: currentPath (req.path dari controller, opsional untuk active state) %>
+<%# Variabel: currentPath (dari res.locals, diset di server.js) untuk active state %>
+<%# Variabel: user, csrfToken (dari res.locals) %>
 
 <ul class="menu p-4 w-64 min-h-full bg-base-100 border-r border-base-300/60 text-sm">
   <!-- Brand -->
@@ -15,28 +16,28 @@
   <li class="menu-title text-xs uppercase tracking-wider text-base-content/40 px-4 mb-1">Operasional</li>
 
   <li>
-    <a href="/dashboard" class="gap-3 rounded-xl font-medium">
+    <a href="/dashboard" class="gap-3 rounded-xl font-medium <%= (typeof currentPath !== 'undefined' && currentPath === '/dashboard') ? 'active' : '' %>">
       <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
       Dashboard
     </a>
   </li>
 
   <li>
-    <a href="/users/devices" class="gap-3 rounded-xl">
+    <a href="/users/devices" class="gap-3 rounded-xl <%= (typeof currentPath !== 'undefined' && (currentPath === '/users/devices' || currentPath.startsWith('/users/devices/'))) ? 'active' : '' %>">
       <i data-lucide="smartphone" class="w-4 h-4"></i>
       My Devices
     </a>
   </li>
 
   <li>
-    <a href="/users/messages" class="gap-3 rounded-xl">
+    <a href="/users/messages" class="gap-3 rounded-xl <%= (typeof currentPath !== 'undefined' && currentPath === '/users/messages') ? 'active' : '' %>">
       <i data-lucide="message-square" class="w-4 h-4"></i>
       Messages
     </a>
   </li>
 
   <li>
-    <a href="/users/activity" class="gap-3 rounded-xl">
+    <a href="/users/activity" class="gap-3 rounded-xl <%= (typeof currentPath !== 'undefined' && currentPath === '/users/activity') ? 'active' : '' %>">
       <i data-lucide="activity" class="w-4 h-4"></i>
       Activity
     </a>
@@ -47,7 +48,7 @@
   <li class="menu-title text-xs uppercase tracking-wider text-base-content/40 px-4 mb-1">Akun</li>
 
   <li>
-    <a href="/users/profile" class="gap-3 rounded-xl">
+    <a href="/users/profile" class="gap-3 rounded-xl <%= (typeof currentPath !== 'undefined' && currentPath === '/users/profile') ? 'active' : '' %>">
       <i data-lucide="user-circle" class="w-4 h-4"></i>
       Profil
     </a>
@@ -57,7 +58,7 @@
   <div class="divider my-1"></div>
   <li class="menu-title text-xs uppercase tracking-wider text-warning/70 px-4 mb-1">Admin</li>
   <li>
-    <a href="/admin" class="gap-3 rounded-xl text-warning hover:bg-warning/10 font-medium">
+    <a href="/admin" class="gap-3 rounded-xl text-warning hover:bg-warning/10 font-medium <%= (typeof currentPath !== 'undefined' && (currentPath === '/admin' || currentPath.startsWith('/admin/'))) ? 'active' : '' %>">
       <i data-lucide="shield-check" class="w-4 h-4"></i>
       Admin Panel
     </a>

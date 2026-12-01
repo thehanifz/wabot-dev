@@ -24,6 +24,13 @@
                 <option value="failed"  <%= filterStatus === 'failed'  ? 'selected' : '' %>>Failed</option>
                 <option value="pending" <%= filterStatus === 'pending' ? 'selected' : '' %>>Pending</option>
               </select>
+              <select name="account" class="select select-sm select-bordered" onchange="this.form.submit()">
+                <option value="" <%= filterAccountId === '' ? 'selected' : '' %>>Semua Device</option>
+                <% userAccounts.forEach(acc => { %>
+                <option value="<%= acc.id %>" <%= String(filterAccountId) === String(acc.id) ? 'selected' : '' %>><%= acc.name %></option>
+                <% }) %>
+              </select>
+              <button type="submit" class="btn btn-sm btn-ghost">Filter</button>
             </form>
             <div class="ml-auto text-xs text-base-content/50 self-center">
               <%= totalCount %> pesan ditemukan
@@ -82,7 +89,7 @@
             <% if (totalPages > 1) { %>
             <nav class="join mx-auto sm:mx-0" aria-label="Navigasi halaman pesan">
               <% if (currentPage > 1) { %>
-              <a href="/users/messages?page=<%= currentPage - 1 %>&status=<%= encodeURIComponent(filterStatus) %>"
+              <a href="/users/messages?page=<%= currentPage - 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>"
                  class="join-item btn btn-sm btn-ghost" aria-label="Halaman sebelumnya" title="Sebelumnya">‹</a>
               <% } else { %>
               <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">‹</span>
@@ -91,13 +98,13 @@
                 <% if (item === 'ellipsis') { %>
                 <span class="join-item btn btn-sm btn-ghost btn-disabled px-2" aria-hidden="true">…</span>
                 <% } else { %>
-                <a href="/users/messages?page=<%= item %>&status=<%= encodeURIComponent(filterStatus) %>"
+                <a href="/users/messages?page=<%= item %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>"
                    class="join-item btn btn-sm <%= currentPage === item ? 'btn-primary' : 'btn-ghost' %>"
                    <% if (currentPage === item) { %>aria-current="page"<% } %>><%= item %></a>
                 <% } %>
               <% }) %>
               <% if (currentPage < totalPages) { %>
-              <a href="/users/messages?page=<%= currentPage + 1 %>&status=<%= encodeURIComponent(filterStatus) %>"
+              <a href="/users/messages?page=<%= currentPage + 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>"
                  class="join-item btn btn-sm btn-ghost" aria-label="Halaman berikutnya" title="Berikutnya">›</a>
               <% } else { %>
               <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">›</span>

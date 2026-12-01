@@ -1,4 +1,4 @@
-const { WhatsAppAccount, User, OutgoingMessage } = require('../models');
+const { WhatsAppAccount, User, OutgoingMessage, Message } = require('../models');
 const { Op } = require('sequelize');
 const logger = require('../config/logger');
 
@@ -15,6 +15,7 @@ const getDashboard = async (req, res) => {
             sessionId: account.sessionId,
             name: account.name,
             status: account.status || 'disconnected',
+            lastConnectedAt: account.lastConnectedAt,
             allowMedia: account.allowMedia,
             maxFileSize: account.maxFileSize,
             allowedMimeTypes: account.allowedMimeTypes || [],
@@ -47,11 +48,59 @@ const getDashboard = async (req, res) => {
             });
         }
 
-        // KPI: Uptime server
+        // KPI: Uptime server (B-06: ini uptime proses server, bukan device)
         const uptimeSec = process.uptime();
-        const uptimeH = Math.floor(uptimeSec / 3600);
+        const uptimeD = Math.floor(uptimeSec / 86400);
+        const uptimeH = Math.floor((uptimeSec % 86400) / 3600);
         const uptimeM = Math.floor((uptimeSec % 3600) / 60);
-        const uptime = `${uptimeH}j ${uptimeM}m`;
+        const uptime = uptimeD > 0 ? `${uptimeD}h ${uptimeH}j ${uptimeM}m` : `${uptimeH}j ${uptimeM}m`;
+
+        // B-02: Aktivitas Terakhir — 8 item terbaru (pesan keluar + pesan masuk)
+        let recentActivity = [];
+        if (accountIds.length > 0) {
+            const [recentOutgoing, recentIncoming] = await Promise.all([
+                OutgoingMessage.findAll({
+                    where: { accountId: { [Op.in]: accountIds } },
+                    order: [['createdAt', 'DESC']],
+                    limit: 8,
+                }),
+                Message.findAll({
+                    where: { accountId: { [Op.in]: accountIds } },
+                    order: [['createdAt', 'DESC']],
+                    limit: 8,
+                }),
+            ]);
+            const fmtTime = (d) => new Date(d).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+            recentActivity = [
+                ...recentOutgoing.map((m) => ({
+                    type: m.status === 'failed' ? 'message_failed' : 'message_sent',
+                    message:
+                        m.status === 'failed'
+                            ? `Pesan gagal ke ${m.recipient}`
+                            : m.status === 'pending'
+                                ? `Pesan menunggu ke ${m.recipient}`
+                                : `Pesan terkirim ke ${m.recipient}`,
+                    time: fmtTime(m.createdAt),
+                    createdAt: m.createdAt,
+                })),
+                ...recentIncoming.map((m) => {
+                    const preview = m.content
+                        ? ` "${String(m.content).substring(0, 40)}${String(m.content).length > 40 ? '…' : ''}"`
+                        : m.mediaUrl
+                            ? ' [Media]'
+                            : '';
+                    return {
+                        type: 'message_received',
+                        message: `Pesan masuk dari ${m.from}${preview}`,
+                        time: fmtTime(m.createdAt),
+                        createdAt: m.createdAt,
+                    };
+                }),
+            ]
+                .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+                .slice(0, 8)
+                .map(({ type, message, time }) => ({ type, message, time }));
+        }
 
         res.render('dashboard', {
             user: req.user,
@@ -60,6 +109,7 @@ const getDashboard = async (req, res) => {
             totalMessages,
             failedMessages,
             uptime,
+            recentActivity,
             currentAccountCount,
             sessionLimit,
             canAddAccount: currentAccountCount < sessionLimit,
