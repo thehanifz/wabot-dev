@@ -126,10 +126,21 @@
 <%- include('partials/core/scripts', { loadSocketIO: true }) %>
 
 <script>
+  // Fallback bila Alpine (CDN) gagal dimuat: modal konfirmasi tidak akan
+  // terbuka, jadi pakai konfirmasi native browser lalu submit form langsung.
+  // Tanpa ini, klik tombol yang memakai modal terlihat "tidak berfungsi".
+  window.submitWithConfirm = function(formId, message) {
+    if (typeof Alpine !== 'undefined') return false;
+    const form = document.getElementById(formId);
+    if (form && window.confirm(message)) form.submit();
+    return true;
+  };
+
   // ─── openDeleteConfirm — baca data attribute agar aman dari escaping issues
   window.openDeleteConfirm = function(btn) {
     const formId = btn.dataset.formId;
     const deviceName = btn.dataset.deviceName;
+    if (window.submitWithConfirm(formId, 'Yakin ingin menghapus perangkat "' + deviceName + '"? Semua data terkait akan ikut terhapus.')) return;
     window.dispatchEvent(new CustomEvent('open-confirm-modal', {
       detail: {
         title: 'Hapus Device',
@@ -143,6 +154,7 @@
   window.confirmDisconnect = function(button) {
     const accountId = button.dataset.accountId;
     const accountName = button.dataset.accountName;
+    if (window.submitWithConfirm('disconnect-form-' + accountId, 'Yakin ingin memutuskan koneksi WhatsApp "' + accountName + '"?')) return;
     window.dispatchEvent(new CustomEvent('open-confirm-modal', {
       detail: {
         title: 'Disconnect Device',
@@ -158,6 +170,7 @@
   window.confirmCancel = function(button) {
     const accountId = button.dataset.accountId;
     const accountName = button.dataset.accountName;
+    if (window.submitWithConfirm('cancel-form-' + accountId, 'Yakin ingin membatalkan percobaan koneksi WhatsApp "' + accountName + '"?')) return;
     window.dispatchEvent(new CustomEvent('open-confirm-modal', {
       detail: {
         title: 'Batalkan Koneksi',

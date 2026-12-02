@@ -47,10 +47,20 @@
 <%- include('partials/core/scripts', { loadSocketIO: true }) %>
 
 <script>
+  // Fallback bila Alpine (CDN) gagal dimuat: modal konfirmasi tidak akan
+  // terbuka, jadi pakai konfirmasi native browser lalu submit form langsung.
+  window.submitWithConfirm = function(formId, message) {
+    if (typeof Alpine !== 'undefined') return false;
+    const form = document.getElementById(formId);
+    if (form && window.confirm(message)) form.submit();
+    return true;
+  };
+
   // ─── confirmDisconnect / confirmCancel — sama seperti di My Devices ───────
   window.confirmDisconnect = function(button) {
     const accountId = button.dataset.accountId;
     const accountName = button.dataset.accountName;
+    if (window.submitWithConfirm('dash-disconnect-form-' + accountId, 'Yakin ingin memutuskan koneksi WhatsApp "' + accountName + '"?')) return;
     window.dispatchEvent(new CustomEvent('open-confirm-modal', {
       detail: {
         title: 'Disconnect Device',
@@ -65,6 +75,7 @@
   window.confirmCancel = function(button) {
     const accountId = button.dataset.accountId;
     const accountName = button.dataset.accountName;
+    if (window.submitWithConfirm('dash-cancel-form-' + accountId, 'Yakin ingin membatalkan percobaan koneksi WhatsApp "' + accountName + '"?')) return;
     window.dispatchEvent(new CustomEvent('open-confirm-modal', {
       detail: {
         title: 'Batalkan Koneksi',

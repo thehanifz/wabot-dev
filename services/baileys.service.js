@@ -89,7 +89,9 @@ const resolveSessionDir = (accountId) => {
 class BaileysService {
     static async init() {
         try {
-            await WhatsAppAccount.update({ status: 'disconnected', qrCode: null }, { where: { status: 'connecting' } });
+            // Akun 'connecting'/'qr-code' saat boot sudah basi: socket lamanya
+            // mati saat restart, jadi reset ke 'disconnected' (QR ikut dihapus).
+            await WhatsAppAccount.update({ status: 'disconnected', qrCode: null }, { where: { status: ['connecting', 'qr-code'] } });
 
             const accountsToRestore = await WhatsAppAccount.findAll({ where: { status: 'connected' } });
             logger.info(`Ditemukan ${accountsToRestore.length} akun yang sebelumnya terhubung untuk dipulihkan.`);
