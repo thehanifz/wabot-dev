@@ -141,7 +141,11 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
   if (phone) {
     return { label: formatPhone(phone), title: raw, raw, phone, isGroup: false, resolvedVia: 'format' };
   }
-  return { label: raw, title: raw, raw, phone: null, isGroup, resolvedVia: 'fallback' };
+  // JID server lain (mis. @newsletter, @broadcast): tidak ada nomor HP yang
+  // bisa diformat — tampilkan JID mentah. (Dulu di sini tertulis `isGroup`
+  // tanpa nilai — variabel itu tidak ada; ReferenceError ini membuat halaman
+  // Activity 500 setiap ada pesan dari channel newsletter di feed.)
+  return { label: raw, title: raw, raw, phone: null, isGroup: group, resolvedVia: 'fallback' };
 };
 
 // Resolve BANYAK jid sekaligus (satu query Contacts untuk semua).
@@ -165,12 +169,19 @@ const resolveMany = async (entries, userId, getSock) => {
   for (const jid of jids) {
     const entry = unique.get(jid);
     const sock = typeof getSock === 'function' ? (getSock(entry.accountId) || null) : null;
-    out.set(jid, await resolveDisplay(jid, userId, {
-      sock,
-      senderName: entry.senderName || null,
-      contactMap,
-      budget,
-    }));
+    // Satu JID aneh tidak boleh menumbangkan seluruh halaman: bila resolve
+    // satu entri gagal, pakai JID mentah sebagai label dan lanjutkan.
+    try {
+      out.set(jid, await resolveDisplay(jid, userId, {
+        sock,
+        senderName: entry.senderName || null,
+        contactMap,
+        budget,
+      }));
+    } catch (err) {
+      logger.warn(`[resolver] resolveDisplay gagal untuk ${jid}: ${err.message}`);
+      out.set(jid, { label: jid, title: jid, raw: jid, phone: null, isGroup: isGroupJid(jid), resolvedVia: 'fallback' });
+    }
   }
   return out;
 };
