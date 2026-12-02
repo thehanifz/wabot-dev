@@ -1,7 +1,7 @@
 # Panduan Pengguna WA-Bot
 
 **WA-Bot — WhatsApp Gateway** · `https://wa.thehanifz.my.id`
-Versi panduan: 1.1 — 1 Desember 2026 · Berlaku untuk WA-Bot v4.0.0 (Bab 8 Kontak ditambahkan)
+Versi panduan: 1.2 — 2 Desember 2026 · Berlaku untuk WA-Bot v4.0.0 (Bab 8 Kontak diperbarui: pemetaan LID + tombol Perbarui nama)
 
 > WA-Bot adalah platform WhatsApp Gateway multi-device: satu nomor WhatsApp dihubungkan lewat scan QR, lalu bisa dipakai mengirim dan menerima pesan lewat dashboard web atau lewat API (mis. untuk otomasi n8n).
 >
@@ -146,10 +146,10 @@ Menu **Kontak** (di sidebar, di bawah My Devices) adalah buku alamat WA-Bot: daf
 
 WhatsApp mengenal tiga bentuk pengirim — nomor HP (`628xxx@s.whatsapp.net`), LID (`xxx@lid`, ID privat pengganti nomor), dan grup (`xxx@g.us`). WA-Bot menampilkannya sebagai **nama** bila sudah dikenal, dengan urutan prioritas:
 
-1. Nama yang kamu isi manual di halaman Kontak (selalu menang).
-2. Nama dari buku alamat HP yang terhubung (dikumpulkan otomatis dari pesan masuk dan sinkronisasi kontak).
-3. Nama yang dipasang pengirim di WhatsApp-nya sendiri.
-4. Nomor HP diformat rapi (`+62 831-6499-6569`).
+1. Nama yang kamu isi manual di halaman Kontak (selalu menang, tidak pernah ditimpa).
+2. Nama dari buku alamat HP yang terhubung (dikumpulkan otomatis dari pesan masuk dan sinkronisasi kontak). **Untuk LID, ini yang dipakai begitu LID-nya terpetakan ke nomor HP** — nama yang tampil adalah nama simpananmu untuk nomor itu, bukan nama profil si pengirim. Bila nama buku alamat baru tersedia belakangan, ia menggantikan nama profil pengirim yang tampil sebelumnya.
+3. Nama yang dipasang pengirim di WhatsApp-nya sendiri (dipakai bila nomor itu tidak ada di buku alamatmu).
+4. Nomor HP diformat rapi (`+62 831-6499-6569`) — ini yang tampil bila nomornya sudah dikenal tapi tidak ada nama simpanan untuknya; bukan error.
 5. Bila belum dikenal sama sekali (mis. LID baru), tampil kode aslinya — arahkan kursor untuk melihat JID lengkapnya.
 
 Nama grup juga diambil otomatis dari WhatsApp dan disimpan, sehingga pesan grup tampil sebagai "Nama Grup — Nama Pengirim". Nama-nama ini terisi **bertahap** seiring pemakaian: begitu sebuah LID atau grup berhasil dipetakan, semua pesan lama dari pengirim yang sama ikut menampilkan namanya.
@@ -161,7 +161,16 @@ Nama grup juga diambil otomatis dari WhatsApp dan disimpan, sehingga pesan grup 
 - **Tambah manual** — untuk nomor/LID/grup yang belum pernah berinteraksi, isi JID + nama sendiri.
 - **Hapus** — menghapus entri membuat tampilannya kembali ke nama otomatis atau fallback di atas.
 
-> Tips: bila ada LID yang belum menampilkan nama, isi manual di halaman ini, atau tunggu sampai ada pesan masuk dari nomor itu — pemetaan LID ke nomor HP dilakukan otomatis saat ada pesan masuk atau saat halaman Activity dibuka (maks. 3 lookup per render, lalu hasilnya di-cache).
+### Tombol "Perbarui nama"
+
+Di atas daftar Kontak ada tombol **Perbarui nama**. Fungsinya memetakan LID yang belum punya nomor HP ke nomor HP-nya, supaya nama yang tampil mengikuti buku alamat HP kamu. Pemetaan berjalan otomatis lewat beberapa jalur:
+
+- **Saat device terhubung** — begitu akun WhatsApp tersambung, WA-Bot menjalankan pemetaan latar untuk LID yang belum punya nomor (maks. 20 LID per jalan).
+- **Tombol "Perbarui nama"** — jalankan sendiri kapan saja dari halaman Kontak; setiap klik memproses maks. 20 LID dan menampilkan ringkasan (berapa terpetakan, berapa gagal, berapa masih tanpa nama).
+- **Otomatis dari WhatsApp** — saat WhatsApp membagikan nomor sebuah LID, atau saat sinkronisasi kontak membawa pasangan LID + nomor, pemetaannya tersimpan langsung.
+- **Pesan masuk** — pesan baru dari pengirim yang belum dikenal tetap menyimpan nama profilnya, yang nanti digantikan nama buku alamat begitu pemetaan nomornya berhasil.
+
+> Tips: bila ada LID yang belum menampilkan nama, klik **Perbarui nama** di halaman Kontak, atau isi manual di halaman ini. LID yang sudah terpetakan ke nomor HP tapi tetap tampil sebagai nomor (bukan nama) berarti nomor itu memang tidak punya nama simpanan di buku alamat HP kamu — bukan error.
 
 ---
 
