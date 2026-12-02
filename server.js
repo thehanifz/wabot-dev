@@ -67,6 +67,12 @@ app.use(helmet.contentSecurityPolicy({
             "https://static.cloudflareinsights.com",       // Cloudflare Web Analytics beacon
         ],
 
+        // Event handler inline (onclick="..."): diatur directive TERPISAH
+        // 'script-src-attr' — default Helmet 'none', TIDAK ikut 'unsafe-inline'
+        // dari 'script-src'. Tanpa ini semua tombol onclick diblokir browser
+        // (Batal/Disconnect/Hapus tidak jalan walau fungsinya sudah benar).
+        'script-src-attr': ["'unsafe-inline'"],
+
         // Style: self + CDN yang dipakai UI
         'style-src': [
             "'self'",
