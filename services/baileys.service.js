@@ -12,6 +12,7 @@ const fs = require('fs');
 const { handleConnectionUpdate } = require('./baileys-handlers/connection.handler');
 const { handleMessageUpsert } = require('./baileys-handlers/message.handler');
 const { handleContactsUpsert } = require('./baileys-handlers/contact.handler');
+const { handleHistorySync } = require('./baileys-handlers/history.handler');
 const { handlePhoneNumberShare } = require('./baileys-handlers/phone-share.handler');
 const { scheduleLidRefreshAfterConnect } = require('./lid-refresh.service');
 const { WhatsAppAccount, Message } = require('../models');
@@ -244,6 +245,11 @@ class BaileysService {
         // Standarisasi kontak: simpan nama kontak dari HP (contacts.upsert/update).
         sock.ev.on('contacts.upsert', (contacts) => handleContactsUpsert(contacts, normalizedAccountId));
         sock.ev.on('contacts.update', (contacts) => handleContactsUpsert(contacts, normalizedAccountId));
+
+        // Sinkron kontak PER SESI: history sync membawa daftar kontak + chat
+        // (beserta nama dari buku alamat HP) setiap (re)connect. Tanpa ini,
+        // burst kontak terlewat dan kontak hanya terisi dari pesan masuk.
+        sock.ev.on('messaging-history.set', (history) => handleHistorySync(history, normalizedAccountId));
 
         // Pemetaan LID -> nomor HP: WhatsApp membagikan nomor si LID lewat
         // event ini (satu-satunya jalur live LID -> nomor; lihat handler).

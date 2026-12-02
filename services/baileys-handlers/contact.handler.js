@@ -32,6 +32,10 @@ const asPhoneJid = (v) => {
 const handleContactsUpsert = async (contacts, accountId) => {
   try {
     if (!Array.isArray(contacts) || contacts.length === 0) return;
+    // Log diagnostik: membedakan "WhatsApp tidak mengirim" vs "dikirim tapi tak bernama".
+    const named = contacts.filter((c) => c && c.name && String(c.name).trim()).length;
+    const withLid = contacts.filter((c) => c && (c.lid || c.jid)).length;
+    logger.info(`[kontak] upsert akun ${accountId}: ${contacts.length} entri (dgn nama: ${named}, dgn lid/jid: ${withLid})`);
     const account = await WhatsAppAccount.findByPk(accountId);
     if (!account) return;
 
