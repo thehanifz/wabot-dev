@@ -157,3 +157,47 @@ exports.deleteContact = async (req, res, next) => {
     next(err);
   }
 };
+
+// ─── POST /users/contacts/refresh-names (petakan LID tanpa nomor HP) ─────────
+// Menjalankan job pemetaan LID -> nomor HP (USync, maks. 20 LID per klik)
+// untuk semua device user yang sedang terhubung, lalu menerapkan nama buku
+// alamat dari baris PN bila ada. Mengembalikan ringkasan lewat flash message.
+exports.refreshContactNames = async (req, res, next) => {
+  try {
+    const { WhatsAppAccount } = require('../models');
+    const BaileysService = require('../services/baileys.service');
+    const { refreshUnmappedLids } = require('../services/lid-refresh.service');
+
+    const accounts = await WhatsAppAccount.findAll({ where: { userId: req.user.id, status: 'connected' } });
+    const total = { checked: 0, mapped: 0, named: 0, failed: 0 };
+    let ran = false;
+    let budget = 20; // maks. 20 LID per klik (semua akun digabung)
+    for (const account of accounts) {
+      if (budget <= 0) break;
+      const sock = BaileysService.getSocket(account.id);
+      if (!sock) continue;
+      ran = true;
+      const s = await refreshUnmappedLids({ userId: req.user.id, accountId: account.id, sock, limit: budget, delayMs: 400 });
+      total.checked += s.checked;
+      total.mapped += s.mapped;
+      total.named += s.named;
+      total.failed += s.failed;
+      budget -= s.checked;
+    }
+    const remaining = await Contact.count({
+      where: { userId: req.user.id, type: 'contact', phone: { [Op.is]: null }, jid: { [Op.like]: '%@lid' } },
+    });
+
+    if (!ran) {
+      req.flash('error_msg', 'Tidak ada device yang terhubung — hubungkan device dulu untuk memperbarui nama.');
+    } else if (total.checked === 0) {
+      req.flash('success_msg', `Semua LID sudah terpetakan. Masih tanpa nomor HP: ${remaining}.`);
+    } else {
+      req.flash('success_msg', `Perbarui nama selesai: ${total.mapped} LID terpetakan ke nomor HP (${total.named} memakai nama buku alamat), ${total.failed} gagal, ${remaining} LID masih tanpa nomor HP.`);
+    }
+    return res.redirect('/users/contacts');
+  } catch (err) {
+    logger.error('[contactPages.refreshContactNames]', err);
+    next(err);
+  }
+};

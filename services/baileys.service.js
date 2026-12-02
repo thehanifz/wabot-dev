@@ -12,6 +12,7 @@ const fs = require('fs');
 const { handleConnectionUpdate } = require('./baileys-handlers/connection.handler');
 const { handleMessageUpsert } = require('./baileys-handlers/message.handler');
 const { handleContactsUpsert } = require('./baileys-handlers/contact.handler');
+const { scheduleLidRefreshAfterConnect } = require('./lid-refresh.service');
 const { WhatsAppAccount, Message } = require('../models');
 const logger = require('../config/logger');
 const { emitSocketEvent, emitToUser } = require('./socket.service');
@@ -171,6 +172,9 @@ class BaileysService {
                 const account = await WhatsAppAccount.findByPk(normalizedAccountId);
                 if (account) {
                     isRestore = true;
+                    // Standarisasi kontak: petakan LID tanpa nomor HP di latar
+                    // (sekali per koneksi, bounded) agar nama ikut buku alamat.
+                    scheduleLidRefreshAfterConnect({ userId: account.userId, accountId: normalizedAccountId, sock });
                 }
             }
         });

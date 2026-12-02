@@ -1,12 +1,13 @@
 // services/contact-resolver.js — mengubah JID mentah menjadi label tampilan.
 //
 // Urutan resolusi (untuk satu JID):
-//   1. Contacts.name (manual menang — entri manual tidak pernah ditimpa otomatis)
-//   2. Nama grup via sock.groupMetadata (untuk @g.us), lalu di-cache ke Contacts
-//   3. Snapshot pushName (Messages.senderName) — hanya untuk pengirim, bukan grup
-//   4. Nomor HP via USync (untuk @lid yang belum terpetakan)
-//   5. Nomor HP diformat rapi (untuk @s.whatsapp.net)
-//   6. Fallback: JID mentah (tidak pernah throw)
+//   0. Nama manual selalu menang (semua jenis JID)
+//   1. Grup: Contacts.name, lalu nama grup via sock.groupMetadata (untuk @g.us)
+//   2. LID: nama buku alamat dari baris PN (via nomor HP, dari baris Contacts
+//      maupun hasil USync) — menang atas notify/pushName si LID; lalu nama
+//      Contacts si LID, snapshot pushName, nomor HP terformat, JID mentah
+//   3. Kontak biasa (@s.whatsapp.net): Contacts.name, snapshot pushName,
+//      nomor HP diformat rapi, JID mentah (tidak pernah throw)
 //
 // Live lookup (groupMetadata / USync) dibatasi budget per pemanggilan resolveMany
 // (default 3) supaya render halaman tidak melambat; hasilnya di-cache di tabel
@@ -15,7 +16,7 @@
 
 const { Op } = require('sequelize');
 const { Contact } = require('../models');
-const { parseJid, formatPhone, phoneFromJid, upsertContact } = require('./contact.service');
+const { parseJid, formatPhone, phoneFromJid, upsertContact, applyPhoneBookName } = require('./contact.service');
 const logger = require('../config/logger');
 
 const DEFAULT_LIVE_BUDGET = 3;
@@ -95,18 +96,25 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
     ? (contactMap.get(raw) || null)
     : (userId ? await Contact.findOne({ where: { userId, jid: raw } }) : null);
 
-  // 1. Nama dari tabel Contacts (manual / otomatis).
-  if (contact && contact.name) {
+  // 0. Nama manual selalu menang (semua jenis JID).
+  if (contact && contact.source === 'manual' && contact.name) {
     const phone = contact.phone || phoneFromJid(raw);
     return {
       label: contact.name,
       title: phone ? `${formatPhone(phone)} · ${raw}` : raw,
-      raw, phone, isGroup: group, resolvedVia: contact.source,
+      raw, phone, isGroup: group, resolvedVia: 'manual',
     };
   }
 
-  // 2. Grup tanpa nama: coba groupMetadata (pakai budget live).
+  // 1. Grup: nama dari Contacts, atau groupMetadata (pakai budget live).
   if (group) {
+    if (contact && contact.name) {
+      return {
+        label: contact.name,
+        title: raw,
+        raw, phone: null, isGroup: true, resolvedVia: contact.source,
+      };
+    }
     if (sock && (!budget || budget.remaining > 0)) {
       if (budget) budget.remaining -= 1;
       const groupName = await fetchGroupName(sock, raw, userId);
@@ -117,17 +125,32 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
     return { label: raw, title: raw, raw, phone: null, isGroup: true, resolvedVia: 'fallback' };
   }
 
-  // 3. Snapshot pushName.
-  if (senderName) {
-    return { label: senderName, title: raw, raw, phone: phoneFromJid(raw), isGroup: false, resolvedVia: 'pushName-snapshot' };
-  }
-
-  // 4. LID tanpa nama: coba USync -> nomor HP (pakai budget live).
+  // 2. LID: nama buku alamat (via nomor HP) menang atas notify/pushName.
   if (isLidJid(raw)) {
     let phone = contact && contact.phone ? contact.phone : null;
     if (!phone && sock && (!budget || budget.remaining > 0)) {
       if (budget) budget.remaining -= 1;
       phone = await tryResolveLidPhone(sock, raw, userId);
+    }
+    if (phone && userId) {
+      const bookName = await applyPhoneBookName(userId, raw, phone);
+      if (bookName) {
+        return {
+          label: bookName,
+          title: `${formatPhone(phone)} · ${raw}`,
+          raw, phone, isGroup: false, resolvedVia: 'contacts-event',
+        };
+      }
+    }
+    if (contact && contact.name) {
+      return {
+        label: contact.name,
+        title: phone ? `${formatPhone(phone)} · ${raw}` : raw,
+        raw, phone, isGroup: false, resolvedVia: contact.source,
+      };
+    }
+    if (senderName) {
+      return { label: senderName, title: raw, raw, phone, isGroup: false, resolvedVia: 'pushName-snapshot' };
     }
     if (phone) {
       return { label: formatPhone(phone), title: raw, raw, phone, isGroup: false, resolvedVia: 'usync' };
@@ -135,13 +158,22 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
     return { label: raw, title: 'LID belum terpetakan ke nomor HP', raw, phone: null, isGroup: false, resolvedVia: 'fallback' };
   }
 
-  // 5. Nomor HP: format rapi.
+  // 3. Kontak biasa (@s.whatsapp.net): nama Contacts, pushName, nomor rapi.
+  if (contact && contact.name) {
+    const phone = contact.phone || phoneFromJid(raw);
+    return {
+      label: contact.name,
+      title: phone ? `${formatPhone(phone)} · ${raw}` : raw,
+      raw, phone, isGroup: false, resolvedVia: contact.source,
+    };
+  }
+  if (senderName) {
+    return { label: senderName, title: raw, raw, phone: phoneFromJid(raw), isGroup: false, resolvedVia: 'pushName-snapshot' };
+  }
   const phone = phoneFromJid(raw);
   if (phone) {
     return { label: formatPhone(phone), title: raw, raw, phone, isGroup: false, resolvedVia: 'format' };
   }
-
-  // 6. Fallback: JID mentah.
   return { label: raw, title: raw, raw, phone: null, isGroup, resolvedVia: 'fallback' };
 };
 
@@ -199,4 +231,4 @@ const composeMessageLabel = (msg, labels) => {
   return { label: msg.senderName || from || '—', title: from || '' };
 };
 
-module.exports = { resolveDisplay, resolveMany, composeMessageLabel, isGroupJid, isLidJid };
+module.exports = { resolveDisplay, resolveMany, composeMessageLabel, isGroupJid, isLidJid, tryResolveLidPhone };

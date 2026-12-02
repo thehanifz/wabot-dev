@@ -3,11 +3,25 @@
 // Aturan prioritas (berlaku untuk semua sumber otomatis):
 // - Entri source='manual' TIDAK PERNAH ditimpa oleh sumber otomatis
 //   (hanya lastSeenAt yang diperbarui).
-// - Sumber otomatis hanya mengisi field yang masih kosong + memperbarui lastSeenAt.
+// - Nama buku alamat HP (source 'contacts-event') berperingkat PALING TINGGI
+//   di antara sumber otomatis: nama simpanan pengguna menang atas notify /
+//   pushName si pengirim. Nama otomatis boleh ditimpa bila sumber yang masuk
+//   berperingkat lebih tinggi; peringkat sama atau lebih rendah hanya mengisi
+//   bila field masih kosong.
+// - 'usync' tidak pernah membawa nama (hanya mengisi phone hasil pemetaan LID).
 'use strict';
 
 const { Contact } = require('../models');
 const logger = require('../config/logger');
+
+// Peringkat sumber otomatis untuk field `name` (lebih tinggi = lebih dipercaya).
+const NAME_SOURCE_RANK = {
+  'contacts-event': 30, // nama dari buku alamat HP
+  'group-metadata': 20, // subjek grup dari WhatsApp
+  pushName: 10, // notify / pushName si pengirim
+  usync: 0, // tidak pernah membawa nama
+  manual: 100, // tidak pernah disentuh di sini
+};
 
 const parseJid = (jid) => {
   if (!jid || typeof jid !== 'string') return { user: null, server: null };
@@ -67,11 +81,16 @@ const upsertContact = async ({ userId, jid, type, phone, name, source }) => {
       return contact;
     }
 
-    // Sumber otomatis: hanya isi field yang masih kosong.
+    // Sumber otomatis: isi field kosong, atau timpa nama bila sumber masuk
+    // berperingkat LEBIH TINGGI (nama buku alamat menang atas pushName).
     const patch = { lastSeenAt: new Date() };
-    if (!contact.name && values.name) {
-      patch.name = values.name;
-      patch.source = values.source;
+    if (values.name) {
+      const incomingRank = NAME_SOURCE_RANK[values.source] ?? 0;
+      const currentRank = NAME_SOURCE_RANK[contact.source] ?? 0;
+      if (!contact.name || incomingRank > currentRank) {
+        patch.name = values.name;
+        patch.source = values.source;
+      }
     }
     if (!contact.phone && values.phone) patch.phone = values.phone;
     await contact.update(patch);
@@ -82,4 +101,27 @@ const upsertContact = async ({ userId, jid, type, phone, name, source }) => {
   }
 };
 
-module.exports = { parseJid, jidType, phoneFromJid, formatPhone, upsertContact };
+// Terapkan nama buku alamat dari baris PN ke baris LID.
+// Dipakai resolver & job latar: bila LID sudah terpetakan ke nomor HP, nama yang
+// tampil harus nama buku alamat (baris @s.whatsapp.net), bukan notify si LID.
+// Mengembalikan nama buku alamat yang diterapkan, atau null bila tidak ada.
+// TIDAK PERNAH menyentuh entri manual (baik baris LID maupun tampilannya).
+const applyPhoneBookName = async (userId, lidJid, phone) => {
+  if (!userId || !lidJid || !phone) return null;
+  try {
+    const pnJid = `${phone}@s.whatsapp.net`;
+    const pn = await Contact.findOne({ where: { userId, jid: pnJid } });
+    if (!pn || !pn.name) return null;
+    const lid = await Contact.findOne({ where: { userId, jid: lidJid } });
+    if (!lid || lid.source === 'manual') return null;
+    if (lid.name !== pn.name || lid.source !== 'contacts-event') {
+      await lid.update({ name: pn.name, source: 'contacts-event', lastSeenAt: new Date() });
+    }
+    return pn.name;
+  } catch (err) {
+    logger.error(`[kontak] Gagal terapkan nama buku alamat untuk ${lidJid}: ${err.message}`);
+    return null;
+  }
+};
+
+module.exports = { parseJid, jidType, phoneFromJid, formatPhone, upsertContact, applyPhoneBookName, NAME_SOURCE_RANK };

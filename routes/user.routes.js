@@ -24,6 +24,9 @@ router.get('/activity',    ensureAuthenticated, userPagesController.getActivity)
 // ─── Kontak (standarisasi nama pengirim/grup) ───────────────────────────────
 router.get('/contacts',           ensureAuthenticated, contactPagesController.getContacts);
 router.post('/contacts',          ensureAuthenticated, contactPagesController.createContact);
+// PENTING: /contacts/refresh-names harus SEBELUM /contacts/:id
+// agar Express tidak menginterpretasikan 'refresh-names' sebagai :id param
+router.post('/contacts/refresh-names', ensureAuthenticated, contactPagesController.refreshContactNames);
 router.post('/contacts/:id',      ensureAuthenticated, contactPagesController.updateContact);
 router.post('/contacts/:id/delete', ensureAuthenticated, contactPagesController.deleteContact);
 

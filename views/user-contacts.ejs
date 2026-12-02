@@ -48,8 +48,14 @@
               </select>
               <button type="submit" class="btn btn-sm btn-ghost">Filter</button>
             </form>
-            <div class="ml-auto text-xs text-base-content/50 self-center">
-              <%= totalCount %> kontak ditemukan
+            <div class="ml-auto flex items-center gap-2 self-center">
+              <form method="POST" action="/users/contacts/refresh-names" class="inline">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button type="submit" class="btn btn-sm btn-outline gap-2" title="Petakan LID tanpa nomor HP lewat USync (maks. 20 per klik), lalu pakai nama buku alamat bila ada">
+                  <i data-lucide="refresh-cw" class="w-4 h-4"></i>Perbarui nama
+                </button>
+              </form>
+              <span class="text-xs text-base-content/50"><%= totalCount %> kontak ditemukan</span>
             </div>
           </div>
 

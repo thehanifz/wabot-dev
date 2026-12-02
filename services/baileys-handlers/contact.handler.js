@@ -19,14 +19,21 @@ const handleContactsUpsert = async (contacts, accountId) => {
     for (const c of contacts) {
       const jid = c && c.id;
       if (!jid || typeof jid !== 'string') continue;
-      // Nama dari buku alamat HP lebih utama; fallback ke notify name.
-      const name = c.name || c.notify || c.verifiedName || null;
+      // Nama dari buku alamat HP (c.name) lebih utama; fallback ke notify name.
+      // Sumber dicatat sesuai asal nama agar peringkat upsert bekerja:
+      // 'contacts-event' HANYA bila nama memang dari buku alamat; bila jatuh
+      // ke notify/verifiedName, sumbernya 'pushName' (peringkat lebih rendah).
+      const addressBookName = c.name && String(c.name).trim() ? String(c.name).trim() : null;
+      const fallbackName = c.notify && String(c.notify).trim()
+        ? String(c.notify).trim()
+        : (c.verifiedName && String(c.verifiedName).trim() ? String(c.verifiedName).trim() : null);
+      const name = addressBookName || fallbackName || null;
       if (!name) continue; // tanpa nama, baris kontak tidak menambah info apa pun
       await upsertContact({
         userId: account.userId,
         jid,
         name,
-        source: 'contacts-event',
+        source: addressBookName ? 'contacts-event' : 'pushName',
       });
     }
   } catch (err) {
