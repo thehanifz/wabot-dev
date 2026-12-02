@@ -276,13 +276,18 @@ class BaileysService {
         const sock = sessions.get(normalizedAccountId);
         if (sock) {
             cancelledSockets.add(sock);
-            try {
-                await Promise.race([
-                    sock.logout(),
-                    new Promise(resolve => setTimeout(resolve, 2000))
-                ]);
-            } catch (e) {
-                logger.warn(`Terjadi error saat logout dari sesi ${normalizedAccountId}, mungkin sesi sudah tidak valid. Melanjutkan pembersihan...`);
+            // Logout hanya bila sesi sudah terautentikasi (sock.user terisi).
+            // Saat QR/connecting belum ada sesi yang bisa di-logout — logout
+            // hanya menggantung dan menahan Batal sampai race 2 dtk habis.
+            if (sock.user) {
+                try {
+                    await Promise.race([
+                        sock.logout(),
+                        new Promise(resolve => setTimeout(resolve, 1000))
+                    ]);
+                } catch (e) {
+                    logger.warn(`Terjadi error saat logout dari sesi ${normalizedAccountId}, mungkin sesi sudah tidak valid. Melanjutkan pembersihan...`);
+                }
             }
             // logout() saat QR sering menggantung tanpa mematikan socket;
             // tanpa tutup paksa, QR baru terus datang dan status kembali 'qr-code'.
