@@ -12,9 +12,9 @@
         @click.outside="open = false"
         class="menu menu-sm dropdown-content mt-3 z-[1] p-2 shadow-lg bg-base-100 rounded-xl w-48 border border-base-300"
       >
-        <li><a href="#features">Fitur</a></li>
-        <li><a href="#security">Keamanan</a></li>
-        <li><a href="#usecases">Use Case</a></li>
+        <li><a href="/#features">Fitur</a></li>
+        <li><a href="/#security">Keamanan</a></li>
+        <li><a href="/#usecases">Use Case</a></li>
         <li><a href="/auth/terms">Terms</a></li>
         <li><a href="/panduan">Panduan</a></li>
       </ul>
@@ -30,16 +30,20 @@
 
   <div class="navbar-center hidden lg:flex">
     <ul class="menu menu-horizontal px-1 gap-1 text-sm">
-      <li><a href="#features" class="rounded-lg">Fitur</a></li>
-      <li><a href="#security" class="rounded-lg">Keamanan</a></li>
-      <li><a href="#usecases" class="rounded-lg">Use Case</a></li>
+      <li><a href="/#features" class="rounded-lg">Fitur</a></li>
+      <li><a href="/#security" class="rounded-lg">Keamanan</a></li>
+      <li><a href="/#usecases" class="rounded-lg">Use Case</a></li>
       <li><a href="/auth/terms" class="rounded-lg">Terms</a></li>
       <li><a href="/panduan" class="rounded-lg">Panduan</a></li>
     </ul>
   </div>
 
   <div class="navbar-end gap-2">
+    <% if (typeof user !== 'undefined' && user) { %>
+    <a href="/dashboard" class="btn btn-ghost btn-sm">Dashboard</a>
+    <% } else { %>
     <a href="/auth/login" class="btn btn-ghost btn-sm">Login</a>
-    <a href="#cta" class="btn btn-primary btn-sm">Contact Sales</a>
+    <% } %>
+    <a href="/#cta" class="btn btn-primary btn-sm">Contact Sales</a>
   </div>
 </div>

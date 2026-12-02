@@ -196,11 +196,8 @@ app.use('/dashboard', dashboardRoutes);
 app.use('/users', ensureAuthenticated, ensureTermsAccepted, userRoutes);
 app.use('/admin', ensureAuthenticated, ensureTermsAccepted, adminRoutes);
 
-// Halaman Depan (Landing Page)
+// Halaman Depan (Landing Page) — selalu bisa dibuka, meski sudah login.
 app.get('/', (req, res) => {
-    if (req.isAuthenticated()) {
-        return res.redirect('/dashboard');
-    }
     res.render('landing-page', { user: req.user });
 });
 
