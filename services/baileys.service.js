@@ -24,6 +24,48 @@ const SESSIONS_DIR = path.join(__dirname, '..', 'whatsapp-sessions');
 
 const reconnectionAttempts = new Map();
 
+// Pembatalan oleh pengguna (tombol Batal / Disconnect).
+// - cancelledAccounts: akun yang baru saja dibatalkan. Connect baru dari
+//   pengguna menghapusnya, tapi timer reconnect otomatis TIDAK boleh.
+// - cancelledSockets: socket yang sudah dibatalkan; event telat darinya diabaikan.
+// - reconnectTimers: handle setTimeout reconnect per akun, supaya bisa dibatalkan.
+const cancelledAccounts = new Set();
+const cancelledSockets = new WeakSet();
+const reconnectTimers = new Map();
+
+// Matikan socket Baileys secara paksa. logout() saja tidak cukup saat QR:
+// sering menggantung dan socket tetap hidup sehingga QR baru terus datang.
+const closeSocket = (sock) => {
+    if (!sock) return;
+    try { if (typeof sock.end === 'function') sock.end(); } catch (e) { /* abaikan */ }
+    try { if (sock.ws) sock.ws.close(); } catch (e) { /* abaikan */ }
+};
+
+const clearReconnectTimer = (accountId) => {
+    const timer = reconnectTimers.get(accountId);
+    if (timer) {
+        clearTimeout(timer);
+        reconnectTimers.delete(accountId);
+    }
+};
+
+// Jadwalkan reconnect otomatis, tapi batalkan bila pengguna sudah membatalkan.
+const scheduleReconnect = (accountId, delayMs) => {
+    clearReconnectTimer(accountId);
+    const timer = setTimeout(async () => {
+        reconnectTimers.delete(accountId);
+        if (cancelledAccounts.has(accountId)) {
+            logger.info(`Reconnect akun ${accountId} dibatalkan (pengguna membatalkan koneksi).`);
+            return;
+        }
+        const acc = await WhatsAppAccount.findByPk(accountId);
+        if (acc) {
+            BaileysService.connect(accountId, true);
+        }
+    }, delayMs);
+    reconnectTimers.set(accountId, timer);
+};
+
 const parseAccountId = (accountId) => {
     if (!/^\d+$/.test(String(accountId))) {
         throw new Error('accountId tidak valid.');
@@ -58,8 +100,14 @@ class BaileysService {
         }
     }
 
-    static async connect(accountId, isRestore = false) {
+    static async connect(accountId, isRestore = false, isUserInitiated = false) {
         const normalizedAccountId = parseAccountId(accountId);
+
+        // Connect baru dari pengguna membatalkan pembatalan sebelumnya.
+        // (Timer reconnect / restore TIDAK boleh menghapus tanda ini.)
+        if (isUserInitiated) {
+            cancelledAccounts.delete(normalizedAccountId);
+        }
 
         if (sessions.has(normalizedAccountId)) {
             logger.warn(`Sesi untuk akun ${normalizedAccountId} sudah berjalan atau sedang terhubung, permintaan koneksi diabaikan.`);
@@ -109,9 +157,28 @@ class BaileysService {
 
         sessions.set(normalizedAccountId, sock);
 
+        // Batal ditekan saat socket masih disiapkan (sebelum sessions.set):
+        // jangan biarkan socket baru ini hidup — matikan dan bersihkan.
+        if (cancelledAccounts.has(normalizedAccountId)) {
+            closeSocket(sock);
+            sessions.delete(normalizedAccountId);
+            if (fs.existsSync(sessionDir)) {
+                fs.rmSync(sessionDir, { recursive: true, force: true });
+            }
+            logger.info(`Socket akun ${normalizedAccountId} langsung dimatikan (dibatalkan saat disiapkan).`);
+            return;
+        }
+
         sock.ev.on('creds.update', saveCreds);
 
         sock.ev.on('connection.update', async (update) => {
+            // Abaikan semua event telat dari socket/akun yang sudah dibatalkan
+            // pengguna — tanpa ini, QR baru yang datang telat menghidupkan
+            // lagi status 'qr-code' setelah Batal ditekan.
+            if (cancelledSockets.has(sock) || cancelledAccounts.has(normalizedAccountId)) {
+                return;
+            }
+
             const { connection, lastDisconnect } = update;
 
             if (connection === 'close' && sessions.get(normalizedAccountId) === sock) {
@@ -125,12 +192,7 @@ class BaileysService {
 
                 if (statusCode === 515) {
                     logger.warn(`Terjadi Stream Error (515) untuk akun ${normalizedAccountId}. Mencoba menyambung kembali secara otomatis...`);
-                    setTimeout(async () => {
-                        const acc = await WhatsAppAccount.findByPk(normalizedAccountId);
-                        if (acc) {
-                            BaileysService.connect(normalizedAccountId, true);
-                        }
-                    }, 5000);
+                    scheduleReconnect(normalizedAccountId, 5000);
                     return;
                 }
 
@@ -152,13 +214,8 @@ class BaileysService {
                         const delay = Math.min(baseDelay * Math.pow(2, attemptCount - 1), maxDelay);
 
                         logger.info(`Mencoba menyambungkan ulang akun ${normalizedAccountId} dalam ${delay/1000} detik... (usaha ke-${attemptCount})`);
-                        
-                        setTimeout(async () => {
-                            const acc = await WhatsAppAccount.findByPk(normalizedAccountId);
-                            if (acc) {
-                                BaileysService.connect(normalizedAccountId, true);
-                            }
-                        }, delay);
+
+                        scheduleReconnect(normalizedAccountId, delay);
                     } else {
                         logger.warn(`Koneksi untuk sesi baru ${normalizedAccountId} gagal. Menunggu tindakan pengguna.`);
                         const failedAccount = await WhatsAppAccount.findByPk(normalizedAccountId);
@@ -208,8 +265,15 @@ class BaileysService {
     
     static async disconnect(accountId) {
         const normalizedAccountId = parseAccountId(accountId);
+
+        // Tandai dibatalkan DULU (sebelum logout): event telat dan timer
+        // reconnect tidak boleh menghidupkan lagi akun ini.
+        cancelledAccounts.add(normalizedAccountId);
+        clearReconnectTimer(normalizedAccountId);
+
         const sock = sessions.get(normalizedAccountId);
         if (sock) {
+            cancelledSockets.add(sock);
             try {
                 await Promise.race([
                     sock.logout(),
@@ -218,6 +282,9 @@ class BaileysService {
             } catch (e) {
                 logger.warn(`Terjadi error saat logout dari sesi ${normalizedAccountId}, mungkin sesi sudah tidak valid. Melanjutkan pembersihan...`);
             }
+            // logout() saat QR sering menggantung tanpa mematikan socket;
+            // tanpa tutup paksa, QR baru terus datang dan status kembali 'qr-code'.
+            closeSocket(sock);
         }
         sessions.delete(normalizedAccountId);
         reconnectionAttempts.delete(normalizedAccountId);

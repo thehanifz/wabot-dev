@@ -247,7 +247,8 @@ const connectAccount = async (req, res) => {
             return res.redirect(req.get('Referrer') || '/dashboard');
         }
 
-        await BaileysService.connect(accountId);
+        // Connect dari pengguna: hapus tanda pembatalan sebelumnya (lihat BaileysService).
+        await BaileysService.connect(accountId, false, true);
     } catch (error) {
         logger.error('Gagal memulai koneksi akun:', error);
         if (error.statusCode === 400) {
