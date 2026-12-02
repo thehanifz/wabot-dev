@@ -3,12 +3,31 @@
 // WhatsApp mendorong info kontak (nama dari buku alamat HP pemilik nomor /
 // notify name) lewat event 'contacts.upsert' & 'contacts.update'.
 // Handler ini menyimpannya ke tabel Contacts (sumber 'contacts-event').
-// Tidak pernah throw — kegagalan dicatat di log saja.
+// Selain nama, entri kontak Baileys membawa pemetaan LID <-> nomor HP:
+// Contact.id bisa berupa JID @lid atau @s.whatsapp.net, dan field opsional
+// `lid` (format @lid) + `jid` (format @s.whatsapp.net) melengkapi pasangannya.
+// Bila keduanya diketahui, nomor ditulis ke baris LID lalu nama buku alamat
+// diterapkan — supaya pesan dari LID itu tampil dengan nama simpanan HP,
+// bukan nama profil pengirim. Tidak pernah throw — kegagalan dicatat di log saja.
 'use strict';
 
 const { WhatsAppAccount } = require('../../models');
-const { upsertContact } = require('../contact.service');
+const { upsertContact, applyPhoneBookName, phoneFromJid } = require('../contact.service');
 const logger = require('../../config/logger');
+
+// Normalisasi nilai mentah menjadi JID @lid / @s.whatsapp.net (atau null).
+const asLidJid = (v) => {
+  if (!v || typeof v !== 'string') return null;
+  if (v.endsWith('@lid')) return v;
+  if (/^\d+$/.test(v)) return `${v}@lid`;
+  return null;
+};
+const asPhoneJid = (v) => {
+  if (!v || typeof v !== 'string') return null;
+  if (v.endsWith('@s.whatsapp.net')) return v;
+  if (/^\d+$/.test(v)) return `${v}@s.whatsapp.net`;
+  return null;
+};
 
 const handleContactsUpsert = async (contacts, accountId) => {
   try {
@@ -28,13 +47,25 @@ const handleContactsUpsert = async (contacts, accountId) => {
         ? String(c.notify).trim()
         : (c.verifiedName && String(c.verifiedName).trim() ? String(c.verifiedName).trim() : null);
       const name = addressBookName || fallbackName || null;
-      if (!name) continue; // tanpa nama, baris kontak tidak menambah info apa pun
-      await upsertContact({
-        userId: account.userId,
-        jid,
-        name,
-        source: addressBookName ? 'contacts-event' : 'pushName',
-      });
+      if (name) {
+        await upsertContact({
+          userId: account.userId,
+          jid,
+          name,
+          source: addressBookName ? 'contacts-event' : 'pushName',
+        });
+      }
+      // Pemetaan LID <-> nomor HP dari field id/lid/jid entri ini.
+      // Dijalankan juga bila entri tanpa nama (pemetaan tetap berharga).
+      const phoneJid = asPhoneJid(c.jid) || asPhoneJid(jid);
+      const lidJid = asLidJid(c.lid) || asLidJid(jid);
+      if (phoneJid && lidJid && phoneJid !== lidJid) {
+        const phone = phoneFromJid(phoneJid);
+        if (phone) {
+          await upsertContact({ userId: account.userId, jid: lidJid, phone, source: 'usync' });
+          await applyPhoneBookName(account.userId, lidJid, phone);
+        }
+      }
     }
   } catch (err) {
     logger.error(`[kontak] handleContactsUpsert gagal (akun ${accountId}): ${err.message}`);

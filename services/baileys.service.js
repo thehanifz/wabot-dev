@@ -12,6 +12,7 @@ const fs = require('fs');
 const { handleConnectionUpdate } = require('./baileys-handlers/connection.handler');
 const { handleMessageUpsert } = require('./baileys-handlers/message.handler');
 const { handleContactsUpsert } = require('./baileys-handlers/contact.handler');
+const { handlePhoneNumberShare } = require('./baileys-handlers/phone-share.handler');
 const { scheduleLidRefreshAfterConnect } = require('./lid-refresh.service');
 const { WhatsAppAccount, Message } = require('../models');
 const logger = require('../config/logger');
@@ -184,9 +185,13 @@ class BaileysService {
         // Standarisasi kontak: simpan nama kontak dari HP (contacts.upsert/update).
         sock.ev.on('contacts.upsert', (contacts) => handleContactsUpsert(contacts, normalizedAccountId));
         sock.ev.on('contacts.update', (contacts) => handleContactsUpsert(contacts, normalizedAccountId));
+
+        // Pemetaan LID -> nomor HP: WhatsApp membagikan nomor si LID lewat
+        // event ini (satu-satunya jalur live LID -> nomor; lihat handler).
+        sock.ev.on('chats.phoneNumberShare', (share) => handlePhoneNumberShare(share, normalizedAccountId));
     }
 
-    // Socket aktif untuk satu akun (dipakai resolver untuk groupMetadata / USync).
+    // Socket aktif untuk satu akun (dipakai resolver untuk groupMetadata).
     // null bila akun tidak terhubung saat ini.
     static getSocket(accountId) {
         try {

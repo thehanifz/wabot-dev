@@ -3,15 +3,27 @@
 // Urutan resolusi (untuk satu JID):
 //   0. Nama manual selalu menang (semua jenis JID)
 //   1. Grup: Contacts.name, lalu nama grup via sock.groupMetadata (untuk @g.us)
-//   2. LID: nama buku alamat dari baris PN (via nomor HP, dari baris Contacts
-//      maupun hasil USync) — menang atas notify/pushName si LID; lalu nama
-//      Contacts si LID, snapshot pushName, nomor HP terformat, JID mentah
+//   2. LID: nama buku alamat dari baris PN (via nomor HP yang SUDAH tersimpan
+//      di baris Contacts si LID) — menang atas notify/pushName si LID; lalu
+//      nama Contacts si LID, snapshot pushName, nomor HP terformat, JID mentah
 //   3. Kontak biasa (@s.whatsapp.net): Contacts.name, snapshot pushName,
 //      nomor HP diformat rapi, JID mentah (tidak pernah throw)
 //
-// Live lookup (groupMetadata / USync) dibatasi budget per pemanggilan resolveMany
-// (default 3) supaya render halaman tidak melambat; hasilnya di-cache di tabel
-// Contacts sehingga render berikutnya tidak perlu query live lagi.
+// CATATAN — kenapa resolver ini TIDAK melakukan live lookup LID -> nomor HP:
+// WhatsApp USync HANYA memetakan nomor HP -> LID (protokol `lid` di
+// `sock.onWhatsApp`), tidak pernah sebaliknya. Query USync dengan JID @lid
+// selalu kembali kosong — terbukti live 2 Des 2026: job latar mencoba 4 LID
+// dan semuanya gagal dipetakan tanpa error apa pun. Pemetaan LID -> nomor HP
+// justru datang dari tiga jalur lain, yang semuanya menulis ke tabel Contacts:
+//   - contacts.upsert membawa field `lid` (Baileys Contact.lid) —
+//     lihat services/baileys-handlers/contact.handler.js,
+//   - event `chats.phoneNumberShare` (WhatsApp membagikan nomor si LID) —
+//     lihat services/baileys-handlers/phone-share.handler.js,
+//   - job latar reverse-lookup di services/lid-refresh.service.js
+//     (tanya onWhatsApp untuk nomor-nomor yang sudah dikenal, lalu cocokkan
+//     LID yang dikembalikan).
+// Resolver ini murni baca DB (+ satu groupMetadata untuk grup tak dikenal),
+// jadi render halaman tidak pernah menghantam USync lagi.
 'use strict';
 
 const { Op } = require('sequelize');
@@ -20,8 +32,6 @@ const { parseJid, formatPhone, phoneFromJid, upsertContact, applyPhoneBookName }
 const logger = require('../config/logger');
 
 const DEFAULT_LIVE_BUDGET = 3;
-const LID_RETRY_MS = 60 * 60 * 1000; // coba USync ulang untuk LID yang sama maks. 1x/jam
-const lidAttemptedAt = new Map(); // lid -> timestamp ms (cache negatif di memori)
 
 const isGroupJid = (jid) => parseJid(jid).server === 'g.us';
 const isLidJid = (jid) => parseJid(jid).server === 'lid';
@@ -40,48 +50,6 @@ const fetchGroupName = async (sock, groupJid, userId) => {
     logger.warn(`[resolver] groupMetadata gagal untuk ${groupJid}: ${err.message}`);
     return null;
   }
-};
-
-// LID -> nomor HP lewat USync (Baileys 6.7.24: USyncQuery + LID protocol).
-// Best-effort: timeout 8 detik, gagal = null (fallback rapi, bukan error).
-const fetchPhoneForLid = async (sock, lidJid) => {
-  if (!sock || typeof sock.executeUSyncQuery !== 'function') return null;
-  try {
-    const { USyncQuery, USyncUser } = require('@whiskeysockets/baileys');
-    const query = new USyncQuery().withContactProtocol().withLIDProtocol();
-    query.withUser(new USyncUser().withId(lidJid));
-    const result = await Promise.race([
-      sock.executeUSyncQuery(query),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('USync timeout')), 8000)),
-    ]);
-    if (!result || !Array.isArray(result.list)) return null;
-    for (const entry of result.list) {
-      // Server bisa mengembalikan nomor HP di entry.id (sebagai JID PN)
-      // atau di field lid (sebagai digit mentah). Terima keduanya.
-      const candidates = [entry.id, entry.lid];
-      for (const cand of candidates) {
-        const phone = phoneFromJid(cand);
-        if (phone) return phone;
-        if (cand && /^\d{8,16}$/.test(String(cand))) return String(cand);
-      }
-    }
-    return null;
-  } catch (err) {
-    logger.warn(`[resolver] USync LID gagal untuk ${lidJid}: ${err.message}`);
-    return null;
-  }
-};
-
-const tryResolveLidPhone = async (sock, lidJid, userId) => {
-  const now = Date.now();
-  const last = lidAttemptedAt.get(lidJid);
-  if (last && now - last < LID_RETRY_MS) return null;
-  lidAttemptedAt.set(lidJid, now);
-  const phone = await fetchPhoneForLid(sock, lidJid);
-  if (phone && userId) {
-    await upsertContact({ userId, jid: lidJid, phone, source: 'usync' });
-  }
-  return phone;
 };
 
 // Resolve SATU jid. opts: { sock, senderName, contactMap?, budget? }
@@ -125,13 +93,12 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
     return { label: raw, title: raw, raw, phone: null, isGroup: true, resolvedVia: 'fallback' };
   }
 
-  // 2. LID: nama buku alamat (via nomor HP) menang atas notify/pushName.
+  // 2. LID: nama buku alamat (via nomor HP yang sudah tersimpan di baris
+  // Contacts si LID) menang atas notify/pushName. Nomor HP di sini HANYA dari
+  // DB — live lookup LID -> nomor tidak ada di WhatsApp (lihat catatan di
+  // atas); pemetaan dikerjakan job latar + event contacts/phone-share.
   if (isLidJid(raw)) {
-    let phone = contact && contact.phone ? contact.phone : null;
-    if (!phone && sock && (!budget || budget.remaining > 0)) {
-      if (budget) budget.remaining -= 1;
-      phone = await tryResolveLidPhone(sock, raw, userId);
-    }
+    const phone = contact && contact.phone ? contact.phone : null;
     if (phone && userId) {
       const bookName = await applyPhoneBookName(userId, raw, phone);
       if (bookName) {
@@ -153,7 +120,7 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
       return { label: senderName, title: raw, raw, phone, isGroup: false, resolvedVia: 'pushName-snapshot' };
     }
     if (phone) {
-      return { label: formatPhone(phone), title: raw, raw, phone, isGroup: false, resolvedVia: 'usync' };
+      return { label: formatPhone(phone), title: raw, raw, phone, isGroup: false, resolvedVia: 'phone' };
     }
     return { label: raw, title: 'LID belum terpetakan ke nomor HP', raw, phone: null, isGroup: false, resolvedVia: 'fallback' };
   }
@@ -179,7 +146,7 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
 
 // Resolve BANYAK jid sekaligus (satu query Contacts untuk semua).
 // entries: [{ jid, accountId, senderName }]
-// getSock: (accountId) => sock | null — dipakai untuk live lookup (grup/USync).
+// getSock: (accountId) => sock | null — dipakai untuk live lookup grup.
 // Mengembalikan Map: jid -> hasil resolveDisplay.
 const resolveMany = async (entries, userId, getSock) => {
   const unique = new Map(); // jid -> entry pertama (senderName ikut entry itu)
@@ -231,4 +198,4 @@ const composeMessageLabel = (msg, labels) => {
   return { label: msg.senderName || from || '—', title: from || '' };
 };
 
-module.exports = { resolveDisplay, resolveMany, composeMessageLabel, isGroupJid, isLidJid, tryResolveLidPhone };
+module.exports = { resolveDisplay, resolveMany, composeMessageLabel, isGroupJid, isLidJid };
