@@ -1,10 +1,12 @@
-const { WhatsAppAccount } = require('../models');
+const { WhatsAppAccount, sequelize } = require('../models');
 const logger = require('../config/logger');
-const crypto = require('crypto');
-const net = require('net');
 const BaileysService = require('../services/baileys.service');
-const CryptoService = require('../services/crypto.service');
 const { generateSessionId } = require('../services/session-id.service');
+const { generatePlainApiKey } = require('../services/api-auth.helper');
+const { validateWebhookUrl, getSafeRedirectTarget } = require('../services/url-validator.service');
+const mimeTypeList = require('../config/mimetype');
+
+const ALLOWED_MIME_SET = new Set(mimeTypeList.map(item => item.value));
 
 const parseAccountId = (rawAccountId) => {
     if (!/^\d+$/.test(String(rawAccountId))) {
@@ -14,63 +16,6 @@ const parseAccountId = (rawAccountId) => {
     }
 
     return parseInt(rawAccountId, 10);
-};
-
-const isPrivateIp = (ipAddress) => {
-    if (!ipAddress) return false;
-    if (ipAddress === '::1') return true;
-
-    const normalized = ipAddress.replace(/^::ffff:/, '');
-    if (!net.isIP(normalized)) return false;
-
-    if (normalized.startsWith('10.')) return true;
-    if (normalized.startsWith('127.')) return true;
-    if (normalized.startsWith('192.168.')) return true;
-    if (normalized === '0.0.0.0') return true;
-
-    const parts = normalized.split('.').map(Number);
-    if (parts.length === 4 && parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) {
-        return true;
-    }
-
-    return false;
-};
-
-const validateWebhookUrl = (webhookUrl) => {
-    if (!webhookUrl) {
-        return null;
-    }
-
-    let parsedUrl;
-    try {
-        parsedUrl = new URL(webhookUrl);
-    } catch (error) {
-        const invalidUrlError = new Error('Webhook URL tidak valid.');
-        invalidUrlError.statusCode = 400;
-        throw invalidUrlError;
-    }
-
-    // REQ-20: Enforce HTTPS-only for webhook URLs (no HTTP allowed)
-    if (parsedUrl.protocol !== 'https:') {
-        const httpsError = new Error('Webhook URL harus menggunakan HTTPS. HTTP tidak diizinkan karena alasan keamanan.');
-        httpsError.statusCode = 400;
-        throw httpsError;
-    }
-
-    const hostname = parsedUrl.hostname.toLowerCase();
-    if (
-        hostname === 'localhost' ||
-        hostname.endsWith('.localhost') ||
-        hostname === '0.0.0.0' ||
-        hostname === '::1' ||
-        isPrivateIp(hostname)
-    ) {
-        const ssrfError = new Error('Webhook URL ditolak karena potensi SSRF ke host internal.');
-        ssrfError.statusCode = 400;
-        throw ssrfError;
-    }
-
-    return parsedUrl.toString();
 };
 
 // H-03 / C-03 FIX: Validate API key format and strength before saving
@@ -93,57 +38,74 @@ const normalizeAndValidateApiKey = (rawApiKey) => {
     return trimmed;
 };
 
+const safeHostname = (rawUrl) => {
+    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    try {
+        return new URL(rawUrl).hostname;
+    } catch (_) {
+        return null;
+    }
+};
+
 const addAccount = async (req, res) => {
-    const { name } = req.body;
+    const { name } = req.body || {};
+    const redirectTarget = getSafeRedirectTarget(req.get('Referrer'), '/dashboard');
     try {
         // REQ-25: Validate and sanitize account name input
         if (!name || typeof name !== 'string') {
             req.flash('error_msg', 'Nama akun diperlukan.');
-            return res.redirect('/dashboard');
+            return res.redirect(redirectTarget);
         }
 
         // Remove dangerous characters and strip HTML-like tags
         const safeName = name
             .trim()
-            .replace(/[<>"'&]/g, '')  // Remove dangerous HTML/JS characters
-            .slice(0, 100);            // Limit to 100 characters
+            .replace(/[<>"'&]/g, '')
+            .slice(0, 100);
 
         if (safeName.length < 1) {
             req.flash('error_msg', 'Nama akun tidak valid.');
-            return res.redirect('/dashboard');
+            return res.redirect(redirectTarget);
         }
 
         const currentUser = req.user;
-        const currentAccountCount = await WhatsAppAccount.count({ where: { userId: currentUser.id } });
+        const sessionLimit = currentUser.sessionLimit ?? 1;
 
-        // ================== PERBAIKAN UTAMA DI SINI ==================
-        // Tambahkan fallback untuk sessionLimit jika nilainya tidak ada (null/undefined)
-        const sessionLimit = currentUser.sessionLimit || 1;
+        const created = await sequelize.transaction(async (t) => {
+            const currentAccountCount = await WhatsAppAccount.count({
+                where: { userId: currentUser.id },
+                transaction: t,
+            });
 
-        // Gunakan variabel sessionLimit yang sudah aman untuk pengecekan
-        if (currentAccountCount >= sessionLimit) {
-            req.flash('error_msg', `Anda telah mencapai batas maksimum sesi (${sessionLimit} sesi).`);
-            return res.redirect('/dashboard');
-        }
-        // =============================================================
+            if (currentAccountCount >= sessionLimit) {
+                return false;
+            }
 
-        const newSessionId = await generateSessionId();
-        const plainApiKey = 'APIKEY_' + crypto.randomBytes(16).toString('hex');
+            const newSessionId = await generateSessionId();
+            const plainApiKey = generatePlainApiKey();
 
-        await WhatsAppAccount.create({
-            name: safeName,  // Use sanitized name
-            sessionId: newSessionId,
-            userId: req.user.id,
-            status: 'disconnected',
-            // C-02 FIX: Simpan API key dalam bentuk terenkripsi
-            apiKey: CryptoService.encrypt(plainApiKey),
+            await WhatsAppAccount.create({
+                name: safeName,
+                sessionId: newSessionId,
+                userId: req.user.id,
+                status: 'disconnected',
+                apiKey: plainApiKey, // Model setter handles single-layer encryption
+            }, { transaction: t });
+
+            return true;
         });
+
+        if (!created) {
+            req.flash('error_msg', `Anda telah mencapai batas maksimum sesi (${sessionLimit} sesi).`);
+            return res.redirect(redirectTarget);
+        }
+
         req.flash('success_msg', 'Akun berhasil ditambahkan.');
     } catch (error) {
         logger.error('Gagal menambahkan akun:', error);
         req.flash('error_msg', 'Gagal menambahkan akun.');
     }
-    res.redirect(req.get('Referrer') || '/dashboard');
+    res.redirect(redirectTarget);
 };
 
 const getSettings = async (req, res) => {
@@ -155,19 +117,15 @@ const getSettings = async (req, res) => {
             return res.status(404).json({ error: 'Akun tidak ditemukan.' });
         }
 
-        // C-02 FIX: Decrypt API key sebelum dikirim ke frontend
-        const decryptedApiKey = CryptoService.decrypt(account.apiKey);
-
         return res.json({
             webhookUrl: account.webhookUrl,
-            apiKey: decryptedApiKey,
+            apiKey: account.apiKey, // Model getter already decrypts once
             maxFileSize: account.maxFileSize,
             allowedMimeTypes: account.allowedMimeTypes || [],
             allowMedia: account.allowMedia,
         });
     } catch (error) {
         logger.error('Gagal mengambil detail pengaturan akun:', error);
-        // H-02 FIX: Jangan expose error.message internal untuk error 500
         const statusCode = error.statusCode || 500;
         return res.status(statusCode).json({
             error: statusCode === 400 ? error.message : 'Gagal mengambil pengaturan akun.'
@@ -177,53 +135,73 @@ const getSettings = async (req, res) => {
 
 const updateSettings = async (req, res) => {
     let accountId = req.params.accountId;
-    const { webhookUrl, apiKey, maxFileSize, allowedMimeTypes } = req.body;
+    const { webhookUrl, apiKey, maxFileSize, allowedMimeTypes } = req.body || {};
+    const redirectTarget = getSafeRedirectTarget(req.get('Referrer'), '/dashboard');
     try {
         accountId = parseAccountId(req.params.accountId);
         const account = await WhatsAppAccount.findOne({ where: { id: accountId, userId: req.user.id } });
         if (account) {
-            // REQ-26: Log webhook URL changes for audit trail
             const oldWebhookUrl = account.webhookUrl;
 
-            const parsedMaxFileSize = maxFileSize ? parseInt(maxFileSize, 10) : null;
+            let parsedMaxFileSize = null;
+            if (maxFileSize !== undefined && maxFileSize !== null && String(maxFileSize).trim() !== '') {
+                const rawSize = String(maxFileSize).trim();
+                if (!/^\d+$/.test(rawSize)) {
+                    const sizeErr = new Error('Ukuran file maksimal harus berupa angka bulat (1–50 MB).');
+                    sizeErr.statusCode = 400;
+                    throw sizeErr;
+                }
+                parsedMaxFileSize = parseInt(rawSize, 10);
+                if (parsedMaxFileSize < 1 || parsedMaxFileSize > 50) {
+                    const rangeErr = new Error('Ukuran file maksimal harus antara 1 hingga 50 MB.');
+                    rangeErr.statusCode = 400;
+                    throw rangeErr;
+                }
+            }
+
             let parsedAllowedMimeTypes = null;
             if (allowedMimeTypes) {
                 let typesArray = [];
                 if (Array.isArray(allowedMimeTypes)) {
-                    typesArray = allowedMimeTypes;
+                    typesArray = allowedMimeTypes.filter(t => typeof t === 'string').map(t => t.trim()).filter(Boolean);
                 } else if (typeof allowedMimeTypes === 'string') {
-                    typesArray = allowedMimeTypes.split(',').map(type => type.trim()).filter(type => type);
+                    typesArray = allowedMimeTypes.split(',').map(type => type.trim()).filter(Boolean);
                 }
 
-                if (typesArray.length > 0) {
-                    parsedAllowedMimeTypes = typesArray;
+                const filteredTypes = typesArray.filter(type => ALLOWED_MIME_SET.has(type));
+                if (typesArray.length > 0 && filteredTypes.length !== typesArray.length) {
+                    const mimeErr = new Error('Terdapat tipe MIME yang tidak diizinkan.');
+                    mimeErr.statusCode = 400;
+                    throw mimeErr;
+                }
+
+                if (filteredTypes.length > 0) {
+                    parsedAllowedMimeTypes = filteredTypes;
                 }
             }
 
             const newWebhookUrl = validateWebhookUrl(webhookUrl);
 
-            // log changes only if webhook URL changed
             if (oldWebhookUrl !== newWebhookUrl) {
                 logger.info('[AUDIT] webhookUrl changed', {
                     userId: req.user.id,
                     userEmail: req.user.email,
                     accountId: account.id,
                     sessionId: account.sessionId,
-                    oldDomain: oldWebhookUrl ? new URL(oldWebhookUrl).hostname : null,
-                    newDomain: newWebhookUrl ? new URL(newWebhookUrl).hostname : null,
+                    oldDomain: safeHostname(oldWebhookUrl),
+                    newDomain: safeHostname(newWebhookUrl),
                     ip: req.ip,
                     timestamp: new Date().toISOString(),
                 });
             }
 
-            // C-03 / H-03 FIX: Validasi format & strength API key, lalu enkripsi sebelum disimpan
-            const encryptedApiKey = apiKey
-                ? CryptoService.encrypt(normalizeAndValidateApiKey(apiKey))
+            const nextApiKey = apiKey
+                ? normalizeAndValidateApiKey(apiKey)
                 : account.apiKey;
 
             await account.update({
                 webhookUrl: newWebhookUrl,
-                apiKey: encryptedApiKey,
+                apiKey: nextApiKey,
                 maxFileSize: parsedMaxFileSize,
                 allowedMimeTypes: parsedAllowedMimeTypes
             });
@@ -235,52 +213,49 @@ const updateSettings = async (req, res) => {
         logger.error(`Gagal menyimpan pengaturan untuk akun ${accountId}:`, error);
         req.flash('error_msg', error.statusCode === 400 ? error.message : 'Terjadi kesalahan saat menyimpan pengaturan.');
     }
-    res.redirect(req.get('Referrer') || '/dashboard');
+    res.redirect(redirectTarget);
 };
 
 const connectAccount = async (req, res) => {
+    const redirectTarget = getSafeRedirectTarget(req.get('Referrer'), '/dashboard');
     try {
         const accountId = parseAccountId(req.params.accountId);
         const account = await WhatsAppAccount.findOne({ where: { id: accountId, userId: req.user.id } });
         if (!account) {
             req.flash('error_msg', 'Akun tidak ditemukan.');
-            return res.redirect(req.get('Referrer') || '/dashboard');
+            return res.redirect(redirectTarget);
         }
 
-        // Connect dari pengguna: hapus tanda pembatalan sebelumnya (lihat BaileysService).
         await BaileysService.connect(accountId, false, true);
+        req.flash('success_msg', 'Proses koneksi WhatsApp dimulai.');
     } catch (error) {
         logger.error('Gagal memulai koneksi akun:', error);
-        if (error.statusCode === 400) {
-            return res.status(400).send(error.message);
-        }
-        req.flash('error_msg', 'Gagal memulai koneksi.');
+        req.flash('error_msg', error.statusCode === 400 ? error.message : 'Gagal memulai koneksi.');
     }
-    res.redirect(req.get('Referrer') || '/dashboard');
+    res.redirect(redirectTarget);
 };
 
 const disconnectAccount = async (req, res) => {
+    const redirectTarget = getSafeRedirectTarget(req.get('Referrer'), '/dashboard');
     try {
         const accountId = parseAccountId(req.params.accountId);
         const account = await WhatsAppAccount.findOne({ where: { id: accountId, userId: req.user.id } });
         if (!account) {
             req.flash('error_msg', 'Akun tidak ditemukan.');
-            return res.redirect(req.get('Referrer') || '/dashboard');
+            return res.redirect(redirectTarget);
         }
 
         await BaileysService.disconnect(accountId);
         req.flash('success_msg', 'Koneksi akun berhasil diputuskan.');
     } catch (error) {
         logger.error('Gagal memutuskan koneksi akun:', error);
-        if (error.statusCode === 400) {
-            return res.status(400).send(error.message);
-        }
-        req.flash('error_msg', 'Gagal memutuskan koneksi.');
+        req.flash('error_msg', error.statusCode === 400 ? error.message : 'Gagal memutuskan koneksi.');
     }
-    res.redirect(req.get('Referrer') || '/dashboard');
+    res.redirect(redirectTarget);
 };
 
 const deleteAccount = async (req, res) => {
+    const redirectTarget = getSafeRedirectTarget(req.get('Referrer'), '/dashboard');
     try {
         const accountId = parseAccountId(req.params.accountId);
         const account = await WhatsAppAccount.findOne({ where: { id: accountId, userId: req.user.id } });
@@ -293,17 +268,14 @@ const deleteAccount = async (req, res) => {
         }
     } catch (error) {
         logger.error(`Gagal menghapus sesi ${req.params.accountId}:`, error);
-        if (error.statusCode === 400) {
-            return res.status(400).send(error.message);
-        }
-        req.flash('error_msg', 'Terjadi kesalahan saat menghapus sesi.');
+        req.flash('error_msg', error.statusCode === 400 ? error.message : 'Terjadi kesalahan saat menghapus sesi.');
     }
-    res.redirect(req.get('Referrer') || '/dashboard');
+    res.redirect(redirectTarget);
 };
 
 const generateApiKey = (req, res) => {
     try {
-        const newApiKey = 'APIKEY_' + crypto.randomBytes(16).toString('hex');
+        const newApiKey = generatePlainApiKey();
         res.json({ apiKey: newApiKey });
     } catch (error) {
         logger.error('Gagal generate API key:', error);

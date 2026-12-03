@@ -27,12 +27,19 @@ const initSocket = (socketInstance) => {
         logger.info(`[SOCKET] Socket ${socket.id} terotentikasi untuk userId ${userId}`);
 
         // Replay the persisted device status so a QR emitted before this socket connected is not lost.
-        const { WhatsAppAccount } = require('../models');
-        WhatsAppAccount.findAll({
-            where: { userId },
-            attributes: ['id', 'status', 'qrCode']
+        const { WhatsAppAccount, User } = require('../models');
+        User.findByPk(userId, { attributes: ['id'] }).then((foundUser) => {
+            if (!foundUser) {
+                logger.warn(`[SOCKET] User ${userId} tidak ditemukan, memutus socket ${socket.id}`);
+                socket.disconnect(true);
+                return null;
+            }
+            return WhatsAppAccount.findAll({
+                where: { userId },
+                attributes: ['id', 'status', 'qrCode']
+            });
         }).then(devices => {
-            if (socket.connected) {
+            if (devices && socket.connected) {
                 socket.emit('device-states', devices.map(({ id, status, qrCode }) => ({ id, status, qrCode })));
             }
         }).catch(error => logger.error('[SOCKET] Gagal mengirim status device awal:', error));
@@ -64,17 +71,14 @@ const getIo = () => {
     return io;
 };
 
-const emitSocketEvent = (eventName, data) => {
-    try {
-        getIo().emit(eventName, data);
-    } catch (error) {
-        logger.error(`Gagal mengirim event socket "${eventName}":`, error.message);
-    }
+const emitSocketEvent = (eventName, _data) => {
+    logger.warn(`[SOCKET] Global broadcast "${eventName}" diblokir demi isolasi tenant.`);
 };
 
 const emitToUser = (userId, eventName, data) => {
     try {
-        const socketIds = userSockets.get(String(userId));
+        const key = String(userId);
+        const socketIds = userSockets.get(key);
         logger.info(`[SOCKET] emitToUser: userId=${userId}, event=${eventName}, count=${socketIds?.size || 0}`);
 
         if (socketIds && socketIds.size > 0) {
@@ -85,10 +89,14 @@ const emitToUser = (userId, eventName, data) => {
                     socket.emit(eventName, data);
                     sentCount++;
                 } else {
-                    logger.warn(`[SOCKET] Socket ${socketId} tidak connected untuk userId ${userId}`);
+                    socketIds.delete(socketId);
+                    logger.warn(`[SOCKET] Socket ${socketId} mati/terputus, dihapus dari userId ${userId}`);
                 }
             }
-            logger.info(`[SOCKET] ${sentCount}/${socketIds.size} socket berhasil untuk userId ${userId}`);
+            if (socketIds.size === 0) {
+                userSockets.delete(key);
+            }
+            logger.info(`[SOCKET] ${sentCount} socket aktif menerima "${eventName}" untuk userId ${userId}`);
         } else {
             logger.warn(`[SOCKET] Tidak ada socket aktif untuk userId ${userId}`);
         }
@@ -97,4 +105,22 @@ const emitToUser = (userId, eventName, data) => {
     }
 };
 
-module.exports = { initSocket, getIo, emitSocketEvent, emitToUser };
+const disconnectUserSockets = (userId) => {
+    try {
+        if (!io || !userId) return;
+        const key = String(userId);
+        const socketIds = userSockets.get(key);
+        if (!socketIds) return;
+        for (const socketId of Array.from(socketIds)) {
+            const socket = getIo().sockets.sockets.get(socketId);
+            if (socket) {
+                socket.disconnect(true);
+            }
+        }
+        userSockets.delete(key);
+    } catch (error) {
+        logger.error(`Gagal memutus socket userId ${userId}:`, error.message);
+    }
+};
+
+module.exports = { initSocket, getIo, emitSocketEvent, emitToUser, disconnectUserSockets };

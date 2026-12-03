@@ -7,13 +7,16 @@ const accountController = require('../controllers/account.controller');
 const { ensureAuthenticated, ensureTermsAccepted } = require('../middleware/auth.middleware');
 const logger = require('../config/logger');
 const { sensitiveReadLimiter } = require('../middleware/rateLimiter.middleware');
+const { escapeSqlLike, sendSafeMediaFile } = require('../services/media-response.helper');
 
 const ensureAuthenticatedFileAccess = (req, res, next) => {
-    if (req.isAuthenticated && req.isAuthenticated()) {
-        return next();
+    if (!req.isAuthenticated || !req.isAuthenticated()) {
+        return res.status(401).json({ error: 'Unauthorized.' });
     }
-
-    return res.status(401).json({ error: 'Unauthorized.' });
+    if (!req.user || !req.user.hasAcceptedTerms) {
+        return res.status(403).json({ error: 'Syarat dan ketentuan belum disetujui.' });
+    }
+    return next();
 };
 
 router.use((req, res, next) => {
@@ -62,7 +65,7 @@ router.get('/uploads/:filename', async (req, res) => {
         const matchingMessage = await Message.findOne({
             where: {
                 accountId: { [Op.in]: accountIds },
-                mediaUrl: { [Op.like]: `%${filename}` }
+                mediaUrl: { [Op.like]: `%/${escapeSqlLike(filename)}` }
             }
         });
 
@@ -86,7 +89,7 @@ router.get('/uploads/:filename', async (req, res) => {
         return res.status(404).json({ error: 'File not found.' });
     }
 
-    return res.sendFile(filePath);
+    return sendSafeMediaFile(res, filePath, filename);
 });
 
 router.get('/temp/:filename', async (req, res) => {
@@ -111,7 +114,7 @@ router.get('/temp/:filename', async (req, res) => {
         const matchingMessage = await Message.findOne({
             where: {
                 accountId: { [Op.in]: accountIds },
-                mediaUrl: { [Op.like]: `%${filename}` }
+                mediaUrl: { [Op.like]: `%/${escapeSqlLike(filename)}` }
             }
         });
 
@@ -135,7 +138,7 @@ router.get('/temp/:filename', async (req, res) => {
         return res.status(404).json({ error: 'File not found.' });
     }
 
-    return res.sendFile(filePath);
+    return sendSafeMediaFile(res, filePath, filename);
 });
 
 module.exports = router;

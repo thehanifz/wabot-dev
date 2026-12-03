@@ -10,19 +10,51 @@
       <%- include('partials/core/flash-alert') %>
       <%- include('partials/core/page-header', {
         pageTitle: 'Messages',
-        pageSubtitle: 'Riwayat pesan keluar dari semua device Anda.'
+        pageSubtitle: 'Kirim pesan tunggal / blast dari web dan pantau riwayat pesan keluar.',
+        pageAction: userAccounts && userAccounts.length > 0
+          ? '<button type="button" id="open-compose-btn" class="btn btn-primary btn-sm gap-2"><i data-lucide="send" class="w-4 h-4"></i>New Message</button>'
+          : '<a href="/users/devices/new" class="btn btn-primary btn-sm gap-2"><i data-lucide="plus" class="w-4 h-4"></i>Tambah Device</a>'
       }) %>
+
+      <!-- KPI Ringkas -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+        <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+          <div class="card-body p-3.5">
+            <span class="text-xs text-base-content/50">Total Pesan</span>
+            <span id="kpi-total" class="text-xl font-bold text-base-content"><%= kpiCounts.total %></span>
+          </div>
+        </div>
+        <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+          <div class="card-body p-3.5">
+            <span class="text-xs text-base-content/50">Terkirim (Sent)</span>
+            <span id="kpi-sent" class="text-xl font-bold text-success"><%= kpiCounts.sent %></span>
+          </div>
+        </div>
+        <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+          <div class="card-body p-3.5">
+            <span class="text-xs text-base-content/50">Antrean (Pending)</span>
+            <span id="kpi-pending" class="text-xl font-bold text-warning"><%= kpiCounts.pending %></span>
+          </div>
+        </div>
+        <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+          <div class="card-body p-3.5">
+            <span class="text-xs text-base-content/50">Gagal (Failed)</span>
+            <span id="kpi-failed" class="text-xl font-bold text-error"><%= kpiCounts.failed %></span>
+          </div>
+        </div>
+      </div>
 
       <div class="card bg-base-100 border border-base-300/70 shadow-sm">
         <div class="card-body p-5">
-          <!-- Filter -->
+          <!-- Filter & Search -->
           <div class="flex flex-col sm:flex-row gap-3 mb-5">
             <form method="GET" action="/users/messages" class="flex gap-2 flex-wrap">
+              <input type="text" name="q" value="<%= filterQ %>" placeholder="Cari tujuan / isi pesan…" class="input input-sm input-bordered w-56">
               <select name="status" class="select select-sm select-bordered" onchange="this.form.submit()">
                 <option value="" <%= filterStatus === '' ? 'selected' : '' %>>Semua Status</option>
                 <option value="sent"    <%= filterStatus === 'sent'    ? 'selected' : '' %>>Sent</option>
-                <option value="failed"  <%= filterStatus === 'failed'  ? 'selected' : '' %>>Failed</option>
                 <option value="pending" <%= filterStatus === 'pending' ? 'selected' : '' %>>Pending</option>
+                <option value="failed"  <%= filterStatus === 'failed'  ? 'selected' : '' %>>Failed</option>
               </select>
               <select name="account" class="select select-sm select-bordered" onchange="this.form.submit()">
                 <option value="" <%= filterAccountId === '' ? 'selected' : '' %>>Semua Device</option>
@@ -47,17 +79,25 @@
                   <th>Device</th>
                   <th>Waktu</th>
                   <th>Status</th>
+                  <th class="text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody>
                 <% outgoingMessages.forEach(msg => { %>
                 <% const payload = msg.payload || {}; %>
-                <% const preview = payload.text || payload.message || (payload.media ? '[Media]' : '—'); %>
-                <tr class="hover:bg-base-50">
-                  <% const _lbl = (typeof messageLabels !== 'undefined' && messageLabels.get(msg.id)) || { label: msg.recipient, title: msg.recipient }; %>
-                  <td class="text-xs text-base-content/80" title="<%= _lbl.title || msg.recipient %>"><%= _lbl.label || msg.recipient %></td>
+                <% const textBody = payload.text || payload.message || ''; %>
+                <% const hasMedia = Boolean(payload.media); %>
+                <% const preview = textBody || (hasMedia ? '[Media]' : '—'); %>
+                <% const _lbl = (typeof messageLabels !== 'undefined' && messageLabels.get(msg.id)) || { label: msg.recipient, title: msg.recipient }; %>
+                <tr class="hover:bg-base-50" data-msg-id="<%= msg.id %>" data-msg-status="<%= msg.status %>" data-account-id="<%= msg.accountId %>">
+                  <td class="text-xs text-base-content/80 max-w-[180px] truncate" title="<%= _lbl.title || msg.recipient %>"><%= _lbl.label || msg.recipient %></td>
                   <td class="text-sm max-w-xs">
-                    <span class="truncate block" title="<%= preview %>"><%= String(preview).substring(0, 60) %><%= String(payload.text || payload.message || '').length > 60 ? '…' : '' %></span>
+                    <div class="flex items-center gap-1.5">
+                      <% if (hasMedia) { %>
+                      <span class="badge badge-info badge-xs shrink-0"><%= payload.media.type || 'media' %></span>
+                      <% } %>
+                      <span class="truncate block" title="<%= preview %>"><%= String(preview).substring(0, 60) %><%= String(preview).length > 60 ? '…' : '' %></span>
+                    </div>
                   </td>
                   <td class="text-xs text-base-content/60">
                     <%= msg.WhatsAppAccount ? msg.WhatsAppAccount.name : '—' %>
@@ -65,7 +105,7 @@
                   <td class="text-xs text-base-content/50 whitespace-nowrap">
                     <%= new Date(msg.createdAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) %>
                   </td>
-                  <td>
+                  <td class="msg-status-cell">
                     <% if (msg.status === 'sent') { %>
                     <span class="badge badge-success badge-sm">Sent</span>
                     <% } else if (msg.status === 'failed') { %>
@@ -73,6 +113,33 @@
                     <% } else { %>
                     <span class="badge badge-warning badge-sm">Pending</span>
                     <% } %>
+                  </td>
+                  <td class="text-right whitespace-nowrap">
+                    <div class="inline-flex items-center gap-1 msg-actions-wrap">
+                      <button type="button"
+                        class="btn btn-ghost btn-xs detail-msg-btn"
+                        data-recipient="<%= _lbl.label || msg.recipient %>"
+                        data-jid="<%= msg.recipient %>"
+                        data-device="<%= msg.WhatsAppAccount ? msg.WhatsAppAccount.name : '—' %>"
+                        data-status="<%= msg.status %>"
+                        data-time="<%= new Date(msg.createdAt).toLocaleString('id-ID') %>"
+                        data-text="<%= textBody %>"
+                        data-media="<%= hasMedia ? (payload.media.fileName || payload.media.mimetype || payload.media.type || 'Media') : '' %>"
+                        data-error="<%= msg.errorMessage || '' %>">
+                        Detail
+                      </button>
+                      <% if (msg.status === 'failed') { %>
+                      <form method="POST" action="/users/messages/<%= msg.id %>/retry" class="inline msg-action-form">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <button type="submit" class="btn btn-xs btn-outline btn-warning">Retry</button>
+                      </form>
+                      <% } else if (msg.status === 'pending') { %>
+                      <form method="POST" action="/users/messages/<%= msg.id %>/cancel" class="inline msg-action-form">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <button type="submit" class="btn btn-xs btn-ghost text-error">Batal</button>
+                      </form>
+                      <% } %>
+                    </div>
                   </td>
                 </tr>
                 <% }) %>
@@ -90,7 +157,7 @@
             <% if (totalPages > 1) { %>
             <nav class="join mx-auto sm:mx-0" aria-label="Navigasi halaman pesan">
               <% if (currentPage > 1) { %>
-              <a href="/users/messages?page=<%= currentPage - 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>"
+              <a href="/users/messages?page=<%= currentPage - 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>&q=<%= encodeURIComponent(filterQ) %>"
                  class="join-item btn btn-sm btn-ghost" aria-label="Halaman sebelumnya" title="Sebelumnya">‹</a>
               <% } else { %>
               <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">‹</span>
@@ -99,13 +166,13 @@
                 <% if (item === 'ellipsis') { %>
                 <span class="join-item btn btn-sm btn-ghost btn-disabled px-2" aria-hidden="true">…</span>
                 <% } else { %>
-                <a href="/users/messages?page=<%= item %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>"
+                <a href="/users/messages?page=<%= item %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>&q=<%= encodeURIComponent(filterQ) %>"
                    class="join-item btn btn-sm <%= currentPage === item ? 'btn-primary' : 'btn-ghost' %>"
                    <% if (currentPage === item) { %>aria-current="page"<% } %>><%= item %></a>
                 <% } %>
               <% }) %>
               <% if (currentPage < totalPages) { %>
-              <a href="/users/messages?page=<%= currentPage + 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>"
+              <a href="/users/messages?page=<%= currentPage + 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>&q=<%= encodeURIComponent(filterQ) %>"
                  class="join-item btn btn-sm btn-ghost" aria-label="Halaman berikutnya" title="Berikutnya">›</a>
               <% } else { %>
               <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">›</span>
@@ -119,11 +186,157 @@
           <%- include('partials/core/empty-state', {
             emptyIcon: 'message-square',
             emptyTitle: 'Belum ada pesan',
-            emptyDesc: 'Pesan keluar dari device Anda akan muncul di sini.'
+            emptyDesc: 'Klik tombol "New Message" di atas untuk mengirim pesan tunggal atau blast.'
           }) %>
           <% } %>
         </div>
       </div>
+
+      <!-- Modal New Message / Blast -->
+      <dialog id="compose-modal" class="modal">
+        <div class="modal-box w-full max-w-2xl">
+          <button type="button" class="btn btn-sm btn-circle btn-ghost absolute right-3 top-3" id="close-compose-btn">✕</button>
+          <h3 class="font-bold text-lg mb-1">New Message / Blast</h3>
+          <p class="text-xs text-base-content/50 mb-4">Kirim ke 1 nomor atau banyak tujuan sekaligus (maks. <%= maxBlastRecipients %> teks / <%= maxMediaBlastRecipients %> dengan media).</p>
+
+          <form id="compose-form" method="POST" action="/users/messages/send?_csrf=<%= encodeURIComponent(csrfToken) %>" enctype="multipart/form-data" class="space-y-4">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+
+            <!-- Pilih Device -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="form-control">
+                <label class="label pb-1"><span class="label-text font-medium text-sm">Device Pengirim</span></label>
+                <select id="compose-account" name="accountId" class="select select-bordered select-sm w-full" required>
+                  <% if (userAccounts && userAccounts.length > 0) { %>
+                    <% userAccounts.forEach(acc => { %>
+                    <option value="<%= acc.id %>"
+                            data-allow-media="<%= acc.allowMedia ? '1' : '0' %>"
+                            data-max-size="<%= acc.maxFileSize || defaultMaxSizeMb %>"
+                            data-status="<%= acc.status %>"
+                            <%= String(filterAccountId) === String(acc.id) ? 'selected' : '' %>>
+                      <%= acc.name %> (<%= acc.status === 'connected' ? 'Online' : acc.status %>)
+                    </option>
+                    <% }) %>
+                  <% } %>
+                </select>
+              </div>
+
+              <!-- Jeda Blast Opsional -->
+              <div class="form-control">
+                <label class="label pb-1"><span class="label-text font-medium text-sm">Jeda Antar Pesan (Blast)</span></label>
+                <select name="delaySeconds" class="select select-bordered select-sm w-full">
+                  <option value="0">Normal (0.3–2 detik)</option>
+                  <option value="3">Aman Blast (3–4 detik)</option>
+                  <option value="5" selected>Ekstra Aman (5–6 detik)</option>
+                  <option value="10">Lambat (10–11 detik)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Pilih dari Kontak / Grup Device -->
+            <div class="form-control border border-base-300 rounded-lg p-3 bg-base-200/40">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <span class="text-sm font-medium">Pilih dari Kontak / Grup</span>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" id="select-visible-contacts-btn" class="btn btn-xs btn-outline">Pilih yang tampil</button>
+                  <button type="button" id="clear-contacts-btn" class="btn btn-xs btn-ghost">Bersihkan</button>
+                </div>
+              </div>
+              <input type="text" id="compose-contact-search" placeholder="Cari nama atau nomor kontak…" class="input input-xs input-bordered w-full mb-2">
+              <div id="compose-contact-list" class="max-h-40 overflow-y-auto space-y-1 bg-base-100 rounded p-2 border border-base-300/60 text-xs">
+                <span class="text-base-content/40">Memuat kontak device…</span>
+              </div>
+              <div id="selected-contacts-hidden"></div>
+              <p class="text-[11px] text-base-content/50 mt-1.5">
+                Dipilih dari kontak: <strong id="selected-contact-count">0</strong>
+              </p>
+            </div>
+
+            <!-- Nomor / JID Manual -->
+            <div class="form-control">
+              <label class="label pb-1">
+                <span class="label-text font-medium text-sm">Nomor / JID Manual (Opsional / Tambahan)</span>
+                <span class="label-text-alt text-base-content/50">Total manual: <strong id="manual-recipient-count">0</strong></span>
+              </label>
+              <textarea id="manual-recipients" name="manualRecipients" rows="3"
+                        placeholder="081234567890&#10;6289876543210&#10;atau pisahkan dengan koma"
+                        class="textarea textarea-bordered textarea-sm font-mono text-xs w-full"></textarea>
+              <label class="label pt-1">
+                <span class="label-text-alt text-base-content/40">Otomatis ubah 08… menjadi 628…. Duplikat disaring otomatis.</span>
+              </label>
+            </div>
+
+            <!-- Isi Pesan + {nama} -->
+            <div class="form-control">
+              <div class="flex items-center justify-between mb-1">
+                <span class="label-text font-medium text-sm">Isi Pesan</span>
+                <button type="button" id="insert-nama-btn" class="btn btn-xs btn-ghost text-primary">+ Sisipkan {nama}</button>
+              </div>
+              <textarea id="compose-text" name="text" rows="4"
+                        placeholder="Tulis pesan Anda di sini… (opsional gunakan {nama} untuk sapaan otomatis)"
+                        class="textarea textarea-bordered text-sm w-full"></textarea>
+              <div class="mt-2 flex flex-col sm:flex-row sm:items-center gap-2">
+                <label class="text-xs text-base-content/60 shrink-0">Sapaan cadangan bila nama kosong:</label>
+                <input type="text" name="nameFallback" placeholder="mis. Kak (kosongkan bila tidak perlu)" maxlength="40"
+                       class="input input-xs input-bordered w-full sm:w-56">
+              </div>
+            </div>
+
+            <!-- Media Upload (hanya tampil bila allowMedia device aktif) -->
+            <div id="compose-media-section" class="form-control hidden border border-base-300 rounded-lg p-3 bg-base-200/40">
+              <label class="label pb-1">
+                <span class="label-text font-medium text-sm">Lampiran Media (Opsional)</span>
+                <span id="compose-media-limit-info" class="label-text-alt text-base-content/50"></span>
+              </label>
+              <input type="file" id="compose-media-file" name="mediaFile" class="file-input file-input-bordered file-input-sm w-full">
+              <label class="label pt-1">
+                <span id="compose-media-mime-info" class="label-text-alt text-base-content/40"></span>
+              </label>
+            </div>
+
+            <div class="modal-action pt-3 border-t border-base-300 flex items-center justify-between">
+              <span class="text-xs text-base-content/60">Estimasi total tujuan: <strong id="compose-total-preview">0</strong></span>
+              <div class="flex gap-2">
+                <button type="button" class="btn btn-ghost btn-sm" id="cancel-compose-btn">Batal</button>
+                <button type="submit" class="btn btn-primary btn-sm gap-2">
+                  <i data-lucide="send" class="w-3.5 h-3.5"></i>Kirim ke Antrean
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button>close</button></form>
+      </dialog>
+
+      <!-- Modal Detail Pesan -->
+      <dialog id="detail-modal" class="modal">
+        <div class="modal-box w-full max-w-lg">
+          <button type="button" class="btn btn-sm btn-circle btn-ghost absolute right-3 top-3" id="close-detail-btn">✕</button>
+          <h3 class="font-bold text-lg mb-3">Detail Pesan</h3>
+          <dl class="space-y-2 text-sm">
+            <div><dt class="text-xs text-base-content/50">Tujuan</dt><dd id="detail-recipient" class="font-medium"></dd></div>
+            <div><dt class="text-xs text-base-content/50">JID</dt><dd id="detail-jid" class="font-mono text-xs text-base-content/70"></dd></div>
+            <div class="flex gap-6">
+              <div><dt class="text-xs text-base-content/50">Device</dt><dd id="detail-device" class="text-xs"></dd></div>
+              <div><dt class="text-xs text-base-content/50">Status</dt><dd id="detail-status" class="text-xs font-semibold"></dd></div>
+              <div><dt class="text-xs text-base-content/50">Waktu</dt><dd id="detail-time" class="text-xs"></dd></div>
+            </div>
+            <div id="detail-media-wrap" class="hidden"><dt class="text-xs text-base-content/50">Media</dt><dd id="detail-media" class="text-xs font-mono"></dd></div>
+            <div>
+              <dt class="text-xs text-base-content/50 mb-1">Isi Pesan</dt>
+              <dd id="detail-text" class="p-3 bg-base-200 rounded-lg text-xs whitespace-pre-wrap break-words"></dd>
+            </div>
+            <div id="detail-error-wrap" class="hidden">
+              <dt class="text-xs text-error mb-1">Keterangan Error</dt>
+              <dd id="detail-error" class="p-2.5 bg-error/10 text-error rounded-lg text-xs break-words"></dd>
+            </div>
+          </dl>
+          <div class="modal-action">
+            <button type="button" class="btn btn-sm" id="ok-detail-btn">Tutup</button>
+          </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button>close</button></form>
+      </dialog>
     </main>
   </div>
   <div class="drawer-side z-40">
@@ -131,6 +344,374 @@
     <%- include('partials/nav/sidebar-user') %>
   </div>
 </div>
-<%- include('partials/core/scripts', { loadSocketIO: false }) %>
+<%- include('partials/core/scripts', { loadSocketIO: true }) %>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const csrfValue = document.querySelector('#compose-form input[name="_csrf"]')?.value || '';
+    const filterAccountId = <%= filterAccountId !== '' ? Number(filterAccountId) : 'null' %>;
+
+    // ─── Realtime Status Pesan Keluar ───────────────────────────────────────
+    const kpiEls = {
+      total: document.getElementById('kpi-total'),
+      sent: document.getElementById('kpi-sent'),
+      pending: document.getElementById('kpi-pending'),
+      failed: document.getElementById('kpi-failed'),
+    };
+
+    const adjustKpiCounter = (status, delta) => {
+      const el = kpiEls[status];
+      if (!el) return;
+      const cur = parseInt(el.textContent || '0', 10) || 0;
+      el.textContent = String(Math.max(0, cur + delta));
+    };
+
+    const setKpiCounts = (counts) => {
+      if (!counts) return;
+      ['total', 'sent', 'pending', 'failed'].forEach((k) => {
+        if (kpiEls[k] && typeof counts[k] === 'number') {
+          kpiEls[k].textContent = String(counts[k]);
+        }
+      });
+    };
+
+    const createRetryForm = (msgId) => {
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = '/users/messages/' + encodeURIComponent(String(msgId)) + '/retry';
+      form.className = 'inline msg-action-form';
+
+      const csrfInput = document.createElement('input');
+      csrfInput.type = 'hidden';
+      csrfInput.name = '_csrf';
+      csrfInput.value = csrfValue;
+
+      const btn = document.createElement('button');
+      btn.type = 'submit';
+      btn.className = 'btn btn-xs btn-outline btn-warning';
+      btn.textContent = 'Retry';
+
+      form.appendChild(csrfInput);
+      form.appendChild(btn);
+      return form;
+    };
+
+    const applyRowStatusUpdate = (row, newStatus, errorMessage, { updateKpi = true } = {}) => {
+      if (!row || !newStatus) return false;
+      const prevStatus = row.dataset.msgStatus || '';
+      const msgId = row.dataset.msgId;
+      const normalizedErr = errorMessage || '';
+
+      const detailBtn = row.querySelector('.detail-msg-btn');
+      const prevErr = detailBtn ? (detailBtn.dataset.error || '') : '';
+      if (prevStatus === newStatus && prevErr === normalizedErr) return false;
+
+      row.dataset.msgStatus = newStatus;
+
+      const statusCell = row.querySelector('.msg-status-cell');
+      if (statusCell) {
+        const badge = document.createElement('span');
+        if (newStatus === 'sent') {
+          badge.className = 'badge badge-success badge-sm';
+          badge.textContent = 'Sent';
+        } else if (newStatus === 'failed') {
+          badge.className = 'badge badge-error badge-sm';
+          badge.textContent = 'Failed';
+          if (normalizedErr) badge.title = normalizedErr;
+        } else {
+          badge.className = 'badge badge-warning badge-sm';
+          badge.textContent = 'Pending';
+        }
+        statusCell.replaceChildren(badge);
+      }
+
+      if (detailBtn) {
+        detailBtn.dataset.status = newStatus;
+        detailBtn.dataset.error = normalizedErr;
+      }
+
+      const actionsWrap = row.querySelector('.msg-actions-wrap');
+      if (actionsWrap) {
+        actionsWrap.querySelectorAll('.msg-action-form').forEach((f) => f.remove());
+        if (newStatus === 'failed' && msgId) {
+          actionsWrap.appendChild(createRetryForm(msgId));
+        }
+      }
+
+      if (updateKpi && prevStatus && prevStatus !== newStatus) {
+        adjustKpiCounter(prevStatus, -1);
+        adjustKpiCounter(newStatus, 1);
+      }
+      return true;
+    };
+
+    let syncInFlight = false;
+    const syncVisiblePendingStatuses = async () => {
+      if (syncInFlight) return;
+      const pendingRows = Array.from(document.querySelectorAll('tr[data-msg-id][data-msg-status="pending"]'));
+      if (pendingRows.length === 0) return;
+
+      const ids = pendingRows.map((r) => r.dataset.msgId).filter(Boolean);
+      if (ids.length === 0) return;
+
+      syncInFlight = true;
+      try {
+        const qs = new URLSearchParams({ ids: ids.join(',') });
+        if (filterAccountId !== null) qs.set('account', String(filterAccountId));
+        const res = await fetch('/users/messages/statuses?' + qs.toString());
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.messages)) {
+          data.messages.forEach((m) => {
+            const row = document.querySelector('tr[data-msg-id="' + CSS.escape(String(m.id)) + '"]');
+            if (row) applyRowStatusUpdate(row, m.status, m.errorMessage, { updateKpi: false });
+          });
+        }
+        if (data.kpiCounts) setKpiCounts(data.kpiCounts);
+      } catch (_) {
+        // Diam saat jaringan sementara tidak tersedia
+      } finally {
+        syncInFlight = false;
+      }
+    };
+
+    if (typeof socket !== 'undefined') {
+      socket.on('outgoing-message-status', (data) => {
+        if (!data || !data.id || !data.status) return;
+        if (filterAccountId !== null && Number(data.accountId) !== filterAccountId) return;
+
+        const row = document.querySelector('tr[data-msg-id="' + CSS.escape(String(data.id)) + '"]');
+        if (row) {
+          applyRowStatusUpdate(row, data.status, data.errorMessage, { updateKpi: true });
+        } else {
+          syncVisiblePendingStatuses();
+        }
+      });
+
+      socket.on('connect', () => {
+        syncVisiblePendingStatuses();
+      });
+    }
+
+    // Sinkronisasi awal apabila worker menyelesaikan antrean saat halaman sedang redirect
+    syncVisiblePendingStatuses();
+
+    // ─── Detail Modal ───────────────────────────────────────────────────────
+    const detailModal = document.getElementById('detail-modal');
+    const closeDetail = () => detailModal?.close();
+    document.getElementById('close-detail-btn')?.addEventListener('click', closeDetail);
+    document.getElementById('ok-detail-btn')?.addEventListener('click', closeDetail);
+
+    document.querySelectorAll('.detail-msg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.getElementById('detail-recipient').textContent = btn.dataset.recipient || '—';
+        document.getElementById('detail-jid').textContent = btn.dataset.jid || '—';
+        document.getElementById('detail-device').textContent = btn.dataset.device || '—';
+        document.getElementById('detail-status').textContent = btn.dataset.status || '—';
+        document.getElementById('detail-time').textContent = btn.dataset.time || '—';
+        document.getElementById('detail-text').textContent = btn.dataset.text || '(Tanpa teks)';
+
+        const mediaWrap = document.getElementById('detail-media-wrap');
+        if (btn.dataset.media) {
+          document.getElementById('detail-media').textContent = btn.dataset.media;
+          mediaWrap.classList.remove('hidden');
+        } else {
+          mediaWrap.classList.add('hidden');
+        }
+
+        const errWrap = document.getElementById('detail-error-wrap');
+        if (btn.dataset.error) {
+          document.getElementById('detail-error').textContent = btn.dataset.error;
+          errWrap.classList.remove('hidden');
+        } else {
+          errWrap.classList.add('hidden');
+        }
+        detailModal.showModal();
+      });
+    });
+
+    // ─── Compose / Blast Modal ──────────────────────────────────────────────
+    const composeModal = document.getElementById('compose-modal');
+    const accountSelect = document.getElementById('compose-account');
+    const contactSearchInput = document.getElementById('compose-contact-search');
+    const contactListEl = document.getElementById('compose-contact-list');
+    const hiddenSelectedEl = document.getElementById('selected-contacts-hidden');
+    const selectedCountEl = document.getElementById('selected-contact-count');
+    const manualInputEl = document.getElementById('manual-recipients');
+    const manualCountEl = document.getElementById('manual-recipient-count');
+    const totalPreviewEl = document.getElementById('compose-total-preview');
+    const mediaSectionEl = document.getElementById('compose-media-section');
+    const mediaFileEl = document.getElementById('compose-media-file');
+    const mediaLimitInfoEl = document.getElementById('compose-media-limit-info');
+    const mediaMimeInfoEl = document.getElementById('compose-media-mime-info');
+    const textEl = document.getElementById('compose-text');
+
+    let loadedContacts = [];
+    const selectedJids = new Set();
+
+    const syncSelectedCountersAndInputs = () => {
+      const hiddenInputs = Array.from(selectedJids).map((jid) => {
+        const inp = document.createElement('input');
+        inp.type = 'hidden';
+        inp.name = 'selectedJids';
+        inp.value = jid;
+        return inp;
+      });
+      hiddenSelectedEl.replaceChildren(...hiddenInputs);
+      selectedCountEl.textContent = String(selectedJids.size);
+
+      const manualTokens = (manualInputEl.value || '')
+        .split(/[\r\n,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      manualCountEl.textContent = String(manualTokens.length);
+      totalPreviewEl.textContent = String(selectedJids.size + manualTokens.length);
+    };
+
+    const getFilteredContacts = () => {
+      const q = (contactSearchInput.value || '').trim().toLowerCase();
+      const filtered = !q
+        ? loadedContacts
+        : loadedContacts.filter((c) =>
+          (c.name && c.name.toLowerCase().includes(q)) ||
+          (c.phone && c.phone.toLowerCase().includes(q)) ||
+          (c.jid && c.jid.toLowerCase().includes(q))
+        );
+
+      const selectedFirst = [];
+      const unselectedRest = [];
+      filtered.forEach((c) => {
+        if (selectedJids.has(c.jid)) selectedFirst.push(c);
+        else unselectedRest.push(c);
+      });
+      return selectedFirst.concat(unselectedRest);
+    };
+
+    const renderContactList = () => {
+      const prevScrollTop = contactListEl.scrollTop;
+      const list = getFilteredContacts();
+      if (list.length === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'text-base-content/40 block py-1';
+        empty.textContent = loadedContacts.length === 0
+          ? 'Belum ada kontak tersinkron di device ini.'
+          : 'Tidak ada kontak yang cocok.';
+        contactListEl.replaceChildren(empty);
+        return;
+      }
+
+      const selectedVisibleCount = list.filter((c) => selectedJids.has(c.jid)).length;
+      const displayLimit = Math.max(300, selectedVisibleCount + 50);
+
+      const nodes = list.slice(0, displayLimit).map((c) => {
+        const isSelected = selectedJids.has(c.jid);
+        const row = document.createElement('label');
+        row.className = isSelected
+          ? 'flex items-center gap-2 cursor-pointer bg-primary/10 border border-primary/25 hover:bg-primary/15 px-1.5 py-1 rounded'
+          : 'flex items-center gap-2 cursor-pointer hover:bg-base-200/60 px-1.5 py-1 rounded';
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'checkbox checkbox-xs checkbox-primary';
+        cb.checked = isSelected;
+        cb.addEventListener('change', () => {
+          if (cb.checked) selectedJids.add(c.jid);
+          else selectedJids.delete(c.jid);
+          syncSelectedCountersAndInputs();
+          renderContactList();
+        });
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'font-medium text-base-content truncate';
+        nameSpan.textContent = c.name || c.phone || c.jid;
+
+        row.appendChild(cb);
+        row.appendChild(nameSpan);
+
+        if (isSelected) {
+          const pickedBadge = document.createElement('span');
+          pickedBadge.className = 'badge badge-primary badge-xs shrink-0';
+          pickedBadge.textContent = 'Dipilih';
+          row.appendChild(pickedBadge);
+        }
+
+        const metaSpan = document.createElement('span');
+        metaSpan.className = 'ml-auto font-mono text-[11px] text-base-content/50 shrink-0';
+        metaSpan.textContent = c.type === 'group' ? '[Grup]' : (c.phone || c.jid);
+
+        row.appendChild(metaSpan);
+        return row;
+      });
+      contactListEl.replaceChildren(...nodes);
+      contactListEl.scrollTop = prevScrollTop;
+    };
+
+    const loadDeviceStateAndContacts = async () => {
+      if (!accountSelect || !accountSelect.value) return;
+      selectedJids.clear();
+      syncSelectedCountersAndInputs();
+
+      const loading = document.createElement('span');
+      loading.className = 'text-base-content/40';
+      loading.textContent = 'Memuat kontak device…';
+      contactListEl.replaceChildren(loading);
+
+      try {
+        const res = await fetch('/users/messages/contacts?device=' + encodeURIComponent(accountSelect.value));
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        loadedContacts = Array.isArray(data.contacts) ? data.contacts : [];
+        renderContactList();
+
+        if (data.account && data.account.allowMedia) {
+          mediaSectionEl.classList.remove('hidden');
+          mediaLimitInfoEl.textContent = 'Maks. ' + data.account.maxFileSize + ' MB';
+          const allowed = Array.isArray(data.account.allowedMimeTypes) ? data.account.allowedMimeTypes : [];
+          mediaMimeInfoEl.textContent = 'Tipe diizinkan: ' + (allowed.join(', ') || '-');
+        } else {
+          mediaSectionEl.classList.add('hidden');
+          if (mediaFileEl) mediaFileEl.value = '';
+        }
+      } catch (err) {
+        loadedContacts = [];
+        const errSpan = document.createElement('span');
+        errSpan.className = 'text-error';
+        errSpan.textContent = 'Gagal memuat kontak device.';
+        contactListEl.replaceChildren(errSpan);
+      }
+    };
+
+    document.getElementById('open-compose-btn')?.addEventListener('click', () => {
+      composeModal.showModal();
+      loadDeviceStateAndContacts();
+    });
+    document.getElementById('close-compose-btn')?.addEventListener('click', () => composeModal.close());
+    document.getElementById('cancel-compose-btn')?.addEventListener('click', () => composeModal.close());
+
+    accountSelect?.addEventListener('change', loadDeviceStateAndContacts);
+    contactSearchInput?.addEventListener('input', renderContactList);
+    manualInputEl?.addEventListener('input', syncSelectedCountersAndInputs);
+
+    document.getElementById('select-visible-contacts-btn')?.addEventListener('click', () => {
+      getFilteredContacts().slice(0, 200).forEach((c) => selectedJids.add(c.jid));
+      renderContactList();
+      syncSelectedCountersAndInputs();
+    });
+
+    document.getElementById('clear-contacts-btn')?.addEventListener('click', () => {
+      selectedJids.clear();
+      renderContactList();
+      syncSelectedCountersAndInputs();
+    });
+
+    document.getElementById('insert-nama-btn')?.addEventListener('click', () => {
+      if (!textEl) return;
+      const start = textEl.selectionStart || textEl.value.length;
+      const end = textEl.selectionEnd || textEl.value.length;
+      textEl.value = textEl.value.slice(0, start) + '{nama}' + textEl.value.slice(end);
+      textEl.focus();
+      textEl.selectionStart = textEl.selectionEnd = start + 6;
+    });
+  });
+</script>
 </body>
 </html>

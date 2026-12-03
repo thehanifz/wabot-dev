@@ -16,20 +16,22 @@ const cleanupFile = (file) => {
 
 const sendMessageJson = async (req, res) => {
     try {
-        const { to, text, media } = req.body;
-        if (!to || (!text && !media)) {
-            return res.status(400).json({ error: 'Parameter "to" dan ("text" atau "media") wajib diisi.' });
+        const { to, text, media } = req.body || {};
+
+        if (media !== undefined && media !== null) {
+            return res.status(400).json({
+                error: 'Endpoint /api/send hanya mendukung pesan teks. Gunakan /api/send-media untuk mengirim media.'
+            });
         }
 
-        // Pengecekan izin media untuk metode JSON
-        if (media && req.account && !req.account.allowMedia) {
-            return res.status(403).json({ error: 'Pengiriman media tidak diizinkan untuk sesi ini.' });
+        if (typeof to !== 'string' || !to.trim() || typeof text !== 'string' || !text.trim()) {
+            return res.status(400).json({ error: 'Parameter "to" dan "text" wajib diisi berupa string.' });
         }
 
         await OutgoingMessage.create({
-            accountId: parseInt(req.accountId),
-            recipient: to,
-            payload: { text, media },
+            accountId: parseInt(req.accountId, 10),
+            recipient: to.trim(),
+            payload: { text: text.trim(), media: null },
         });
         res.status(202).json({ message: 'Pesan telah diterima dan ditambahkan ke antrian.' });
     } catch (error) {
@@ -50,10 +52,11 @@ const sendMessageMultipart = async (req, res) => {
         return res.status(403).json({ error: 'Pengiriman media tidak diizinkan untuk sesi ini.' });
     }
     
-    const { to, text } = req.body;
+    const { to, text } = req.body || {};
     const rawFile = req.rawFile;
+    const hasValidText = typeof text === 'string' && text.trim().length > 0;
     
-    if (!to || (!text && !mediaFile && !rawFile)) {
+    if (typeof to !== 'string' || !to.trim() || (!hasValidText && !mediaFile && !rawFile)) {
         cleanupFile(mediaFile);
         return res.status(400).json({ error: "Parameter \"to\" dan (\"text\" atau file media) wajib diisi." });
     }
@@ -98,15 +101,15 @@ const sendMessageMultipart = async (req, res) => {
         };
 
         await OutgoingMessage.create({
-            accountId: parseInt(req.accountId),
-            recipient: to,
-            payload: { text: text, media: mediaPayload },
+            accountId: parseInt(req.accountId, 10),
+            recipient: to.trim(),
+            payload: { text: hasValidText ? text.trim() : null, media: mediaPayload },
         });
 
         res.status(202).json({ message: "Pesan media telah diterima dan ditambahkan ke antrian." });
     } catch (error) {
         logger.error(`[API Multipart] Gagal menambahkan pesan ke antrian:`, error.message);
-        res.status(500).json({ error: "Gagal memproses permintaan Anda: " + error.message });
+        res.status(500).json({ error: "Gagal memproses permintaan Anda." });
     } finally {
         cleanupFile(mediaFile);
     }
@@ -115,6 +118,10 @@ const sendMessageMultipart = async (req, res) => {
 const getMessages = async (req, res) => {
     try {
         const { accountId } = req.params;
+        if (accountId !== 'all' && !/^\d+$/.test(String(accountId))) {
+            return res.status(400).json({ error: 'accountId tidak valid.' });
+        }
+
         const userAccountIds = await WhatsAppAccount.findAll({
             where: { userId: req.user.id },
             attributes: ['id']
@@ -124,8 +131,11 @@ const getMessages = async (req, res) => {
         let targetAccountIds = [];
         if (accountId === 'all') {
             targetAccountIds = allowedAccountIds;
-        } else if (allowedAccountIds.includes(parseInt(accountId))) {
-            targetAccountIds = [parseInt(accountId)];
+        } else {
+            const parsedId = parseInt(accountId, 10);
+            if (allowedAccountIds.includes(parsedId)) {
+                targetAccountIds = [parsedId];
+            }
         }
 
         if (targetAccountIds.length === 0) {

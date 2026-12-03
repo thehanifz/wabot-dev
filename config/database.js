@@ -12,10 +12,11 @@ const sequelize = new Sequelize(
         dialect: 'postgres',
         logging: false, // Set true jika ingin melihat query SQL di terminal
         pool: {
-            max: 5,
+            max: 15,
             min: 0,
             acquire: 30000,
-            idle: 10000
+            idle: 10000,
+            evict: 10000
         }
     }
 );

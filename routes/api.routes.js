@@ -2,16 +2,16 @@ const express = require('express');
 const router = express.Router();
 const path = require('path');
 const fs = require('fs');
-const crypto = require('crypto');
 // Impor middleware yang baru dan lebih cerdas
 const { handleMediaUpload } = require('../middleware/upload.middleware');
 // Kita masih butuh validateApiKey untuk rute /send (JSON)
 const { validateApiKey } = require('../middleware/api.middleware');
 const { sendMessageJson, sendMessageMultipart, getMessages } = require('../controllers/api.controller');
-const { ensureAuthenticated } = require('../middleware/auth.middleware');
+const { ensureAuthenticated, ensureTermsAccepted } = require('../middleware/auth.middleware');
 const mimeTypeList = require('../config/mimetype');
 const logger = require('../config/logger');
-const CryptoService = require('../services/crypto.service');
+const { authenticateApiAccount } = require('../services/api-auth.helper');
+const { escapeSqlLike, sendSafeMediaFile } = require('../services/media-response.helper');
 
 router.post('/send', validateApiKey, sendMessageJson);
 
@@ -20,7 +20,7 @@ router.post('/send', validateApiKey, sendMessageJson);
 router.post('/send-media', handleMediaUpload, sendMessageMultipart);
 // =======================================================================
 
-router.get('/messages/:accountId', ensureAuthenticated, getMessages);
+router.get('/messages/:accountId', ensureAuthenticated, ensureTermsAccepted, getMessages);
 
 // API endpoint to get MIME type list
 router.get('/mime-types', (req, res) => {
@@ -45,7 +45,7 @@ router.get('/media/temp/:filename', async (req, res) => {
         let apiKeyFromRequest = req.headers['x-api-key'] || req.query.apiKey;
 
         // Support Authorization: Bearer <token>
-        if (!apiKeyFromRequest && req.headers['authorization']) {
+        if (!apiKeyFromRequest && typeof req.headers['authorization'] === 'string') {
             const authHeader = req.headers['authorization'];
             if (authHeader.startsWith('Bearer ')) {
                 apiKeyFromRequest = authHeader.substring(7);
@@ -58,62 +58,20 @@ router.get('/media/temp/:filename', async (req, res) => {
             return res.status(401).json({ error: 'Akses ditolak. API Key diperlukan (x-api-key header atau apiKey query).' });
         }
 
-        // Ambil Session ID (opsional, untuk mempersempit pencarian)
         const sessionIdFromRequest = req.headers['x-session-id'] || req.query.sessionId || req.query.sessionid;
-
-        // Validasi API Key di database
-        const { WhatsAppAccount } = require('../models');
-
-        let account = null;
-        if (sessionIdFromRequest) {
-            // Cari berdasarkan sessionId jika ada
-            account = await WhatsAppAccount.findOne({ where: { sessionId: sessionIdFromRequest } });
-        }
-
-        if (!account) {
-            // Fallback: cek semua akun yang aktif
-            const allAccounts = await WhatsAppAccount.findAll({ attributes: ['id', 'apiKey', 'sessionId'] });
-            for (const acc of allAccounts) {
-                if (!acc.apiKey) continue;
-                try {
-                    // C-02 FIX: Dekripsi API key dari DB sebelum dibandingkan
-                    const decryptedKey = CryptoService.decrypt(acc.apiKey);
-                    if (!decryptedKey) continue;
-                    const keyFromDb = Buffer.from(decryptedKey, 'utf8');
-                    const keyFromReq = Buffer.from(apiKeyFromRequest, 'utf8');
-                    if (keyFromDb.length === keyFromReq.length && crypto.timingSafeEqual(keyFromDb, keyFromReq)) {
-                        account = acc;
-                        break;
-                    }
-                } catch (e) { /* skip */ }
-            }
-        } else {
-            // C-02 FIX: Dekripsi API key dari DB sebelum dibandingkan
-            const decryptedApiKey = CryptoService.decrypt(account.apiKey);
-            if (!decryptedApiKey) {
-                return res.status(500).json({ error: 'Kesalahan konfigurasi keamanan internal.' });
-            }
-            const keyFromDb = Buffer.from(decryptedApiKey, 'utf8');
-            const keyFromReq = Buffer.from(apiKeyFromRequest, 'utf8');
-            let keysMatch = false;
-            try {
-                keysMatch = keyFromDb.length === keyFromReq.length &&
-                    crypto.timingSafeEqual(keyFromDb, keyFromReq);
-            } catch (e) { keysMatch = false; }
-            if (!keysMatch) account = null;
-        }
-
-        if (!account) {
+        const auth = await authenticateApiAccount(sessionIdFromRequest, apiKeyFromRequest);
+        if (!auth.account) {
             logger.warn(`[MEDIA] Akses ditolak untuk file: ${filename}`);
-            return res.status(401).json({ error: 'Akses ditolak. API Key tidak valid.' });
+            return res.status(auth.status).json({ error: auth.error });
         }
+        const account = auth.account;
 
         // BUG-13 FIX: Verifikasi kepemilikan file — pastikan file ini terkait dengan akun yang meminta
         const { Message } = require('../models');
         const ownerCheck = await Message.findOne({
             where: {
                 accountId: account.id,
-                mediaUrl: { [require('sequelize').Op.like]: `%${filename}` },
+                mediaUrl: { [require('sequelize').Op.like]: `%/${escapeSqlLike(filename)}` },
             },
         });
 
@@ -135,7 +93,7 @@ router.get('/media/temp/:filename', async (req, res) => {
         }
 
         logger.info(`[MEDIA] File diakses: ${filename}, session: ${account.sessionId}`);
-        return res.sendFile(filePath);
+        return sendSafeMediaFile(res, filePath, filename);
 
     } catch (error) {
         logger.error(`[MEDIA] Error saat mengakses file temp: ${error.message}`);

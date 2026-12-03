@@ -14,34 +14,40 @@
       <%- include('partials/core/flash-alert') %>
       <%- include('partials/core/page-header', {
         pageTitle: 'User Management',
-        pageSubtitle: 'Kelola akses dan role pengguna.',
-        pageAction: '<a href="/admin/users/new" class="btn btn-sm btn-primary gap-2"><i data-lucide="user-plus" class="w-4 h-4"></i>Tambah User</a>'
+        pageSubtitle: 'Kelola role dan batas device pengguna.'
       }) %>
 
-      <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+      <div class="card bg-base-100 border border-base-300/70 shadow-sm"
+           x-data="{
+             search: '',
+             filterRole: '',
+             matches(el) {
+               const q = this.search.trim().toLowerCase();
+               const role = (el.dataset.role || '').toLowerCase();
+               const name = (el.dataset.name || '').toLowerCase();
+               const email = (el.dataset.email || '').toLowerCase();
+               const roleOk = !this.filterRole || role === this.filterRole;
+               const textOk = !q || name.includes(q) || email.includes(q);
+               return roleOk && textOk;
+             }
+           }">
         <div class="card-body p-5">
 
           <!-- Filter row -->
-          <div class="flex flex-col sm:flex-row sm:items-center gap-3 mb-5"
-               x-data="{ search: '', filterRole: '', filterStatus: '' }">
+          <div class="flex flex-col sm:flex-row sm:items-center gap-3 mb-5">
             <div class="join flex-1">
               <input type="text" x-model="search"
                      class="input input-sm input-bordered join-item flex-1"
                      placeholder="Cari nama atau email..." />
-              <button class="btn btn-sm btn-ghost join-item border border-base-300">
+              <span class="btn btn-sm btn-ghost join-item border border-base-300 pointer-events-none">
                 <i data-lucide="search" class="w-4 h-4"></i>
-              </button>
+              </span>
             </div>
             <div class="flex gap-2">
               <select x-model="filterRole" class="select select-sm select-bordered">
                 <option value="">Semua Role</option>
                 <option value="admin">Admin</option>
                 <option value="user">User</option>
-              </select>
-              <select x-model="filterStatus" class="select select-sm select-bordered">
-                <option value="">Semua Status</option>
-                <option value="active">Active</option>
-                <option value="suspended">Suspended</option>
               </select>
             </div>
           </div>
@@ -53,15 +59,19 @@
                 <tr class="text-xs text-base-content/50">
                   <th>Pengguna</th>
                   <th>Role</th>
-                  <th>Status</th>
+                  <th>Device / Kuota</th>
                   <th>Bergabung</th>
-                  <th class="text-right">Aksi</th>
+                  <th class="text-right">Ubah Kuota Device</th>
                 </tr>
               </thead>
               <tbody>
                 <% if (typeof users !== 'undefined' && users.length > 0) { %>
                   <% users.forEach(u => { %>
-                  <tr class="hover:bg-base-50">
+                  <tr class="hover:bg-base-50"
+                      data-name="<%= u.name || '' %>"
+                      data-email="<%= u.email || '' %>"
+                      data-role="<%= u.role || 'user' %>"
+                      x-show="matches($el)">
                     <td>
                       <div class="flex items-center gap-3">
                         <div class="avatar placeholder shrink-0">
@@ -80,32 +90,19 @@
                         <%= u.role %>
                       </span>
                     </td>
-                    <td>
-                      <span class="badge badge-sm badge-success">Active</span>
+                    <td class="text-xs font-mono text-base-content/70">
+                      <%= u.WhatsAppAccounts ? u.WhatsAppAccounts.length : 0 %> / <%= u.sessionLimit %>
                     </td>
                     <td class="text-xs text-base-content/50">
                       <%= u.createdAt ? new Date(u.createdAt).toLocaleDateString('id-ID') : '\u2014' %>
                     </td>
                     <td class="text-right">
-                      <div class="flex justify-end gap-1">
-                        <a href="/admin/users/<%= u.id %>/edit"
-                           class="btn btn-ghost btn-xs gap-1">
-                          <i data-lucide="pencil" class="w-3.5 h-3.5"></i> Edit
-                        </a>
-                        <%# Delete via GET redirect — onConfirm dengan window.location tetap valid
-                            karena tidak kirim fungsi lewat CustomEvent, melainkan string URL %>
-                        <button
-                          type="button"
-                          class="btn btn-ghost btn-xs gap-1 text-error"
-                          @click="$dispatch('open-confirm-modal', {
-                            title: 'Hapus Pengguna',
-                            message: 'Aksi ini tidak dapat dibatalkan. Yakin ingin menghapus pengguna ini?',
-                            confirmLabel: 'Ya, Hapus',
-                            onConfirm: () => { window.location.href = '/admin/users/<%= u.id %>/delete' }
-                          })">
-                          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Hapus
-                        </button>
-                      </div>
+                      <form method="POST" action="/admin/users/update-limit/<%= u.id %>" class="inline-flex items-center justify-end gap-1.5">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <input type="number" name="sessionLimit" min="0" max="10000" value="<%= u.sessionLimit %>"
+                               class="input input-xs input-bordered w-20 text-center" />
+                        <button type="submit" class="btn btn-xs btn-primary">Simpan</button>
+                      </form>
                     </td>
                   </tr>
                   <% }) %>
@@ -115,7 +112,7 @@
                     <%- include('partials/core/empty-state', {
                       emptyIcon: 'users',
                       emptyTitle: 'Belum ada pengguna',
-                      emptyDesc: 'Tambahkan pengguna pertama untuk mulai mengatur akses.'
+                      emptyDesc: 'Pengguna akan muncul setelah login melalui Google.'
                     }) %>
                   </td>
                 </tr>
@@ -136,6 +133,6 @@
     <%- include('partials/nav/sidebar-admin') %>
   </div>
 </div>
-<%- include('partials/core/scripts', { loadSocketIO: true }) %>
+<%- include('partials/core/scripts', { loadSocketIO: false }) %>
 </body>
 </html>

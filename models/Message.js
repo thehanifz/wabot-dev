@@ -6,7 +6,7 @@ module.exports = (sequelize, DataTypes) => {
     static associate(models) {
       Message.belongsTo(models.WhatsAppAccount, {
         foreignKey: 'accountId',
-        onDelete: 'SET NULL',
+        onDelete: 'CASCADE',
       });
     }
   }

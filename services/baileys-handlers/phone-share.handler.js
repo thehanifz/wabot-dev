@@ -25,8 +25,8 @@ const handlePhoneNumberShare = async (share, accountId) => {
     if (!account) return;
     const phone = phoneFromJid(jid);
     if (!phone) return;
-    await upsertContact({ userId: account.userId, jid: lid, phone, source: 'usync' });
-    const name = await applyPhoneBookName(account.userId, lid, phone);
+    await upsertContact({ userId: account.userId, accountId: account.id, jid: lid, phone, source: 'usync' });
+    const name = await applyPhoneBookName(account.id, lid, phone);
     logger.info(`[kontak] phoneNumberShare: ${lid} -> ${phone}${name ? ` (${name})` : ''} (akun ${accountId})`);
   } catch (err) {
     logger.error(`[kontak] handlePhoneNumberShare gagal (akun ${accountId}): ${err.message}`);

@@ -2,11 +2,27 @@ const pino = require('pino');
 const path = require('path');
 
 const isProduction = process.env.NODE_ENV === 'production';
+const isTest = process.env.NODE_ENV === 'test';
 const logDir = path.join(__dirname, '..');
 
-let transport;
-if (isProduction) {
-    transport = pino.transport({
+const redactConfig = {
+    paths: [
+        'req.headers.authorization',
+        'req.headers["x-api-key"]',
+        'req.headers.cookie',
+        '*.apiKey',
+        '*.password',
+        '*.privKey',
+        '*.rootKey',
+    ],
+    censor: '[REDACTED]',
+};
+
+let logger;
+if (isTest) {
+    logger = pino({ level: 'silent', redact: redactConfig });
+} else if (isProduction) {
+    const transport = pino.transport({
         targets: [
             {
                 level: 'info',
@@ -29,11 +45,17 @@ if (isProduction) {
                     frequency: 'daily',
                     limit: { count: 7 }
                 }
+            },
+            {
+                level: 'info',
+                target: 'pino/file',
+                options: { destination: 1 }
             }
         ]
     });
+    logger = pino({ level: 'info', redact: redactConfig }, transport);
 } else {
-    transport = pino.transport({
+    const transport = pino.transport({
         target: 'pino-pretty',
         options: {
             colorize: true,
@@ -41,10 +63,7 @@ if (isProduction) {
             ignore: 'pid,hostname'
         }
     });
+    logger = pino({ level: 'debug', redact: redactConfig }, transport);
 }
-
-const logger = pino({
-    level: isProduction ? 'info' : 'debug',
-}, transport);
 
 module.exports = logger;

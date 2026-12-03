@@ -47,8 +47,12 @@ const setSetting = async (key, value, type = 'string', group = 'general') => {
             group
         });
         
+        let cacheValue = value;
+        if (type === 'boolean') cacheValue = String(value) === 'true';
+        if (type === 'number') cacheValue = Number(value);
+
         // Update Cache di RAM
-        settingsCache[key] = value;
+        settingsCache[key] = cacheValue;
         return true;
     } catch (error) {
         logger.error(`Failed to save setting ${key}:`, error);

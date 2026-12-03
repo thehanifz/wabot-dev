@@ -1,9 +1,9 @@
 'use strict';
-const { WhatsAppAccount, OutgoingMessage, Message, User } = require('../models');
+const { WhatsAppAccount, OutgoingMessage, Message, User, sequelize } = require('../models');
 const { Op } = require('sequelize');
-const bcrypt = require('bcryptjs');
 const { generateSessionId } = require('../services/session-id.service');
-const { resolveMany, composeMessageLabel } = require('../services/contact-resolver');
+const { generatePlainApiKey } = require('../services/api-auth.helper');
+const { resolveMany, composeMessageLabel, lookupLabel } = require('../services/contact-resolver');
 const BaileysService = require('../services/baileys.service');
 const logger = require('../config/logger');
 const PAGE_SIZE = 20;
@@ -15,7 +15,7 @@ exports.getDevices = async (req, res, next) => {
       where: { userId: req.user.id },
       order: [['createdAt', 'DESC']]
     });
-    const sessionLimit = req.user.sessionLimit || 1;
+    const sessionLimit = req.user.sessionLimit ?? 1;
     res.render('user-devices', {
       title: 'My Devices',
       user: req.user,
@@ -37,7 +37,7 @@ exports.getDevicesNew = async (req, res, next) => {
     const deviceCount = await WhatsAppAccount.count({
       where: { userId: req.user.id }
     });
-    const sessionLimit = req.user.sessionLimit || 1;
+    const sessionLimit = req.user.sessionLimit ?? 1;
 
     res.render('user-devices-new', {
       title: 'Add Device',
@@ -56,116 +56,55 @@ exports.getDevicesNew = async (req, res, next) => {
 // ─── POST /users/devices ──────────────────────────────────────────────────────
 exports.createDevice = async (req, res, next) => {
   try {
-    const { name } = req.body;
+    const { name } = req.body || {};
 
-    if (!name || !name.trim()) {
+    if (typeof name !== 'string' || !name.trim()) {
       req.flash('error_msg', 'Nama device wajib diisi.');
       return res.redirect('/users/devices/new');
     }
 
-    // Cek limit device user
-    const deviceCount = await WhatsAppAccount.count({
-      where: { userId: req.user.id }
-    });
-    const sessionLimit = req.user.sessionLimit || 1;
+    const safeName = name.trim().replace(/[<>"'&]/g, '').slice(0, 100);
+    if (!safeName) {
+      req.flash('error_msg', 'Nama device tidak valid.');
+      return res.redirect('/users/devices/new');
+    }
 
-    if (deviceCount >= sessionLimit) {
+    const sessionLimit = req.user.sessionLimit ?? 1;
+
+    const created = await sequelize.transaction(async (t) => {
+      const deviceCount = await WhatsAppAccount.count({
+        where: { userId: req.user.id },
+        transaction: t,
+      });
+      if (deviceCount >= sessionLimit) {
+        return false;
+      }
+
+      const sessionId = await generateSessionId();
+      const plainApiKey = generatePlainApiKey();
+
+      await WhatsAppAccount.create({
+        userId: req.user.id,
+        name:   safeName,
+        sessionId,
+        apiKey: plainApiKey, // Model setter encrypts once
+        status: 'disconnected',
+        allowMedia: false,
+      }, { transaction: t });
+      return true;
+    });
+
+    if (!created) {
       req.flash('error_msg', `Anda sudah mencapai batas maksimal ${sessionLimit} device. Hubungi admin untuk menambah kuota.`);
       return res.redirect('/users/devices/new');
     }
 
-    const sessionId = await generateSessionId();
-
-    await WhatsAppAccount.create({
-      userId: req.user.id,
-      name:   name.trim(),
-      sessionId,
-      status: 'disconnected',
-      allowMedia: false,
-    });
-
-    req.flash('success_msg', `Device "${name.trim()}" berhasil ditambahkan. Silakan connect untuk mulai menggunakan.`);
+    req.flash('success_msg', `Device "${safeName}" berhasil ditambahkan. Silakan connect untuk mulai menggunakan.`);
     return res.redirect('/users/devices');
   } catch (err) {
     logger.error('[userPages.createDevice]', err);
     req.flash('error_msg', 'Terjadi kesalahan saat menambahkan device.');
     return res.redirect('/users/devices/new');
-  }
-};
-
-// ─── GET /users/messages ──────────────────────────────────────────────────────
-exports.getMessages = async (req, res, next) => {
-  try {
-    const requestedPage = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const requestedStatus = req.query.status || '';
-    const status = ['pending', 'sent', 'failed'].includes(requestedStatus) ? requestedStatus : '';
-
-    const userAccounts = await WhatsAppAccount.findAll({
-      where: { userId: req.user.id },
-      attributes: ['id', 'name', 'sessionId']
-    });
-    const accountIds = userAccounts.map(a => a.id);
-
-    // B-11: filter per-device (hanya ID milik user yang valid)
-    const requestedAccount = req.query.account || '';
-    const parsedAccountId = /^\d+$/.test(String(requestedAccount)) ? parseInt(requestedAccount, 10) : null;
-    const filterAccountId = parsedAccountId !== null && accountIds.includes(parsedAccountId) ? parsedAccountId : '';
-
-    const where = { accountId: { [Op.in]: accountIds } };
-    if (status) where.status = status;
-    if (filterAccountId !== '') where.accountId = filterAccountId;
-
-    const count = await OutgoingMessage.count({ where });
-    const totalPages = Math.ceil(count / PAGE_SIZE);
-    const page = totalPages ? Math.min(requestedPage, totalPages) : 1;
-    const outgoingMessages = await OutgoingMessage.findAll({
-      where,
-      include: [{ model: WhatsAppAccount, attributes: ['name', 'sessionId'] }],
-      order: [['createdAt', 'DESC']],
-      limit: PAGE_SIZE,
-      offset: (page - 1) * PAGE_SIZE
-    });
-
-    const paginationPages = [];
-    const visiblePages = [...new Set([1, page - 1, page, page + 1, totalPages])]
-      .filter(number => number >= 1 && number <= totalPages)
-      .sort((a, b) => a - b);
-    visiblePages.forEach((number, index) => {
-      if (index > 0 && number - visiblePages[index - 1] > 1) paginationPages.push('ellipsis');
-      paginationPages.push(number);
-    });
-
-    // Standarisasi nama: ganti JID mentah (recipient) dengan label kontak.
-    const recipientLabels = await resolveMany(
-      outgoingMessages.map((m) => ({ jid: m.recipient, accountId: m.accountId })),
-      req.user.id,
-      (accountId) => BaileysService.getSocket(accountId)
-    );
-    const messageLabels = new Map();
-    outgoingMessages.forEach((m) => {
-      const resolved = recipientLabels.get(m.recipient);
-      messageLabels.set(m.id, resolved || { label: m.recipient, title: m.recipient, raw: m.recipient });
-    });
-
-    res.render('user-messages', {
-      title: 'Messages',
-      user: req.user,
-      outgoingMessages,
-      messageLabels,
-      userAccounts,
-      currentPage: page,
-      totalPages,
-      totalCount: count,
-      pageSize: PAGE_SIZE,
-      paginationPages,
-      filterStatus: status,
-      filterAccountId,
-      csrfToken: req.csrfToken(),
-      messages: req.flash()
-    });
-  } catch (err) {
-    logger.error('[userPages.getMessages]', err);
-    next(err);
   }
 };
 
@@ -236,7 +175,7 @@ exports.getActivity = async (req, res, next) => {
     if (typeFilter === 'incoming') totalCount = incomingTotal;
     if (typeFilter === 'system') totalCount = systemTotal;
 
-    const totalPages = Math.ceil(totalCount / ACTIVITY_PAGE_SIZE);
+    const totalPages = Math.min(100, Math.ceil(totalCount / ACTIVITY_PAGE_SIZE));
     const page = totalPages ? Math.min(requestedPage, totalPages) : 1;
     // Ambil jendela per tipe selebar halaman yang diminta, supaya gabungan
     // yang diurutkan tetap benar sampai halaman aktif.
@@ -289,7 +228,7 @@ exports.getActivity = async (req, res, next) => {
         item.displayLabel = label;
         item.displayTitle = title;
       } else if (item.type === 'outgoing') {
-        const resolved = labels.get(item.data.recipient);
+        const resolved = lookupLabel(labels, item.data.accountId, item.data.recipient);
         item.displayLabel = resolved ? resolved.label : item.data.recipient;
         item.displayTitle = resolved ? resolved.title : item.data.recipient;
       }
@@ -337,43 +276,5 @@ exports.getProfile = async (req, res, next) => {
   } catch (err) {
     logger.error('[userPages.getProfile]', err);
     next(err);
-  }
-};
-
-// ─── POST /users/profile ──────────────────────────────────────────────────────
-exports.updateProfile = async (req, res, next) => {
-  try {
-    const { name, email, currentPassword, newPassword, confirmPassword } = req.body;
-    const userData = await User.findByPk(req.user.id);
-
-    if (name && name.trim()) userData.name = name.trim();
-    if (email && email.trim()) userData.email = email.trim();
-
-    if (newPassword && newPassword.trim()) {
-      if (!currentPassword) {
-        req.flash('error_msg', 'Password saat ini wajib diisi untuk mengganti password.');
-        return res.redirect('/users/profile');
-      }
-      if (newPassword !== confirmPassword) {
-        req.flash('error_msg', 'Konfirmasi password baru tidak cocok.');
-        return res.redirect('/users/profile');
-      }
-      if (userData.password) {
-        const isMatch = await bcrypt.compare(currentPassword, userData.password);
-        if (!isMatch) {
-          req.flash('error_msg', 'Password saat ini salah.');
-          return res.redirect('/users/profile');
-        }
-      }
-      userData.password = await bcrypt.hash(newPassword, 12);
-    }
-
-    await userData.save();
-    req.flash('success_msg', 'Profil berhasil diperbarui.');
-    res.redirect('/users/profile');
-  } catch (err) {
-    logger.error('[userPages.updateProfile]', err);
-    req.flash('error_msg', 'Terjadi kesalahan saat memperbarui profil.');
-    res.redirect('/users/profile');
   }
 };

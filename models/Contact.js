@@ -5,11 +5,16 @@ module.exports = (sequelize, DataTypes) => {
   class Contact extends Model {
     static associate(models) {
       Contact.belongsTo(models.User, { foreignKey: 'userId', onDelete: 'CASCADE' });
+      Contact.belongsTo(models.WhatsAppAccount, { foreignKey: 'accountId', onDelete: 'CASCADE' });
     }
   }
   Contact.init(
     {
       userId: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+      },
+      accountId: {
         type: DataTypes.INTEGER,
         allowNull: false,
       },
@@ -50,8 +55,8 @@ module.exports = (sequelize, DataTypes) => {
       sequelize,
       modelName: 'Contact',
       indexes: [
-        { unique: true, fields: ['userId', 'jid'] },
-        { fields: ['userId', 'type'] },
+        { unique: true, fields: ['accountId', 'jid'] },
+        { fields: ['accountId', 'type'] },
       ],
     }
   );

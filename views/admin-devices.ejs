@@ -107,7 +107,7 @@
           <div class="flex justify-center mt-5">
             <div class="join">
               <% for (let i = 1; i <= totalPages; i++) { %>
-              <a href="/admin/devices?page=<%= i %>&status=<%= filterStatus %>&userId=<%= filterUserId %>"
+              <a href="/admin/devices?page=<%= i %>&status=<%= encodeURIComponent(filterStatus) %>&userId=<%= encodeURIComponent(filterUserId) %>"
                  class="join-item btn btn-sm <%= currentPage === i ? 'btn-active' : 'btn-ghost' %>">
                 <%= i %>
               </a>

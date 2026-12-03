@@ -2,7 +2,7 @@ const { WhatsAppAccount, User, OutgoingMessage, Message } = require('../models')
 const { Op } = require('sequelize');
 const logger = require('../config/logger');
 const BaileysService = require('../services/baileys.service');
-const { resolveMany, composeMessageLabel } = require('../services/contact-resolver');
+const { resolveMany, composeMessageLabel, lookupLabel } = require('../services/contact-resolver');
 
 const getDashboard = async (req, res) => {
     try {
@@ -23,7 +23,7 @@ const getDashboard = async (req, res) => {
             allowedMimeTypes: account.allowedMimeTypes || [],
         }));
 
-        const sessionLimit = user?.sessionLimit || 1;
+        const sessionLimit = user?.sessionLimit ?? 1;
         const currentAccountCount = safeAccounts.length;
         const accountIds = safeAccounts.map(a => a.id);
 
@@ -129,7 +129,7 @@ const getDashboard = async (req, res) => {
                         const { label, title } = composeMessageLabel(item.row, labels);
                         return toItem(item, label, title);
                     }
-                    const resolved = labels.get(item.row.recipient);
+                    const resolved = lookupLabel(labels, item.row.accountId, item.row.recipient);
                     return toItem(item, resolved ? resolved.label : item.row.recipient, resolved ? resolved.title : item.row.recipient);
                 });
             } catch (resolveErr) {

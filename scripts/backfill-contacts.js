@@ -29,14 +29,13 @@ const { phoneFromJid, jidType } = require('../services/contact.service');
             process.exit(0);
         }
 
-        // Kumpulkan JID unik + snapshot nama terbaru per (userId, jid).
-        // Diurutkan timestamp DESC supaya nama yang disimpan = yang terbaru.
-        const seen = new Map(); // key `${userId}|${jid}` -> { userId, jid, name }
-        const remember = (userId, jid, name) => {
-            if (!userId || !jid) return;
-            const key = `${userId}|${jid}`;
+        // Kumpulkan JID unik + snapshot nama terbaru per (accountId, jid).
+        const seen = new Map(); // key `${accountId}|${jid}` -> { userId, accountId, jid, name }
+        const remember = (userId, accountId, jid, name) => {
+            if (!userId || !accountId || !jid) return;
+            const key = `${accountId}|${jid}`;
             const prev = seen.get(key);
-            if (!prev) seen.set(key, { userId, jid, name: name || null });
+            if (!prev) seen.set(key, { userId, accountId, jid, name: name || null });
             else if (!prev.name && name) prev.name = name;
         };
 
@@ -47,16 +46,16 @@ const { phoneFromJid, jidType } = require('../services/contact.service');
         for (const m of messages) {
             const userId = userByAccount.get(m.accountId);
             if (!userId) continue;
-            remember(userId, m.from, m.senderName);
-            remember(userId, m.senderId, m.senderName);
-            remember(userId, m.groupId, null);
+            remember(userId, m.accountId, m.from, m.senderName);
+            remember(userId, m.accountId, m.senderId, m.senderName);
+            remember(userId, m.accountId, m.groupId, null);
         }
 
         const outgoing = await OutgoingMessage.findAll({ attributes: ['accountId', 'recipient'] });
         for (const o of outgoing) {
             const userId = userByAccount.get(o.accountId);
             if (!userId) continue;
-            remember(userId, o.recipient, null);
+            remember(userId, o.accountId, o.recipient, null);
         }
 
         console.log(`Ditemukan ${seen.size} JID unik dari ${messages.length} pesan masuk + ${outgoing.length} pesan keluar.`);
@@ -65,13 +64,14 @@ const { phoneFromJid, jidType } = require('../services/contact.service');
         let existed = 0;
         let failed = 0;
 
-        for (const { userId, jid, name } of seen.values()) {
+        for (const { userId, accountId, jid, name } of seen.values()) {
             try {
                 const type = jidType(jid);
                 const [contact, wasCreated] = await Contact.findOrCreate({
-                    where: { userId, jid },
+                    where: { accountId, jid },
                     defaults: {
                         userId,
+                        accountId,
                         jid,
                         type,
                         phone: phoneFromJid(jid),

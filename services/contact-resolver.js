@@ -35,15 +35,16 @@ const DEFAULT_LIVE_BUDGET = 3;
 
 const isGroupJid = (jid) => parseJid(jid).server === 'g.us';
 const isLidJid = (jid) => parseJid(jid).server === 'lid';
+const labelKey = (accountId, jid) => `${accountId ?? ''}:${jid}`;
 
 // Nama grup dari socket + cache ke Contacts. Best-effort, tidak pernah throw.
-const fetchGroupName = async (sock, groupJid, userId) => {
-  if (!sock || typeof sock.groupMetadata !== 'function') return null;
+const fetchGroupName = async (sock, groupJid, userId, accountId) => {
+  if (!sock || !sock.ws?.isOpen || typeof sock.groupMetadata !== 'function') return null;
   try {
     const meta = await sock.groupMetadata(groupJid);
     const subject = meta && meta.subject ? String(meta.subject).trim() : null;
-    if (subject && userId) {
-      await upsertContact({ userId, jid: groupJid, type: 'group', name: subject, source: 'group-metadata' });
+    if (subject && userId && accountId) {
+      await upsertContact({ userId, accountId, jid: groupJid, type: 'group', name: subject, source: 'group-metadata' });
     }
     return subject;
   } catch (err) {
@@ -52,19 +53,21 @@ const fetchGroupName = async (sock, groupJid, userId) => {
   }
 };
 
-// Resolve SATU jid. opts: { sock, senderName, contactMap?, budget? }
+// Resolve SATU jid. opts: { accountId, sock, senderName, contactMap?, budget? }
 const resolveDisplay = async (jid, userId, opts = {}) => {
   const raw = jid || null;
   if (!raw) return { label: '—', title: '', raw, phone: null, isGroup: false, resolvedVia: 'fallback' };
 
-  const { sock = null, senderName = null, contactMap = null, budget = null } = opts;
+  const { accountId = null, sock = null, senderName = null, contactMap = null, budget = null } = opts;
   const group = isGroupJid(raw);
 
   const contact = contactMap
-    ? (contactMap.get(raw) || null)
-    : (userId ? await Contact.findOne({ where: { userId, jid: raw } }) : null);
+    ? (contactMap.get(labelKey(accountId, raw)) || contactMap.get(raw) || null)
+    : (accountId
+      ? await Contact.findOne({ where: { accountId, jid: raw } })
+      : (userId ? await Contact.findOne({ where: { userId, jid: raw } }) : null));
 
-  // 0. Nama manual selalu menang (semua jenis JID).
+  // 0. Nama manual (bila masih ada baris lama) selalu dihormati.
   if (contact && contact.source === 'manual' && contact.name) {
     const phone = contact.phone || phoneFromJid(raw);
     return {
@@ -85,7 +88,7 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
     }
     if (sock && (!budget || budget.remaining > 0)) {
       if (budget) budget.remaining -= 1;
-      const groupName = await fetchGroupName(sock, raw, userId);
+      const groupName = await fetchGroupName(sock, raw, userId, accountId);
       if (groupName) {
         return { label: groupName, title: raw, raw, phone: null, isGroup: true, resolvedVia: 'group-metadata' };
       }
@@ -93,14 +96,12 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
     return { label: raw, title: raw, raw, phone: null, isGroup: true, resolvedVia: 'fallback' };
   }
 
-  // 2. LID: nama buku alamat (via nomor HP yang sudah tersimpan di baris
-  // Contacts si LID) menang atas notify/pushName. Nomor HP di sini HANYA dari
-  // DB — live lookup LID -> nomor tidak ada di WhatsApp (lihat catatan di
-  // atas); pemetaan dikerjakan job latar + event contacts/phone-share.
+  // 2. LID: nama buku alamat (via nomor HP pada device yang sama).
   if (isLidJid(raw)) {
     const phone = contact && contact.phone ? contact.phone : null;
-    if (phone && userId) {
-      const bookName = await applyPhoneBookName(userId, raw, phone);
+    if (phone && accountId) {
+      const pnRow = contactMap ? (contactMap.get(labelKey(accountId, `${phone}@s.whatsapp.net`)) || null) : null;
+      const bookName = pnRow?.name || (!contactMap ? await applyPhoneBookName(accountId, raw, phone) : null);
       if (bookName) {
         return {
           label: bookName,
@@ -141,49 +142,76 @@ const resolveDisplay = async (jid, userId, opts = {}) => {
   if (phone) {
     return { label: formatPhone(phone), title: raw, raw, phone, isGroup: false, resolvedVia: 'format' };
   }
-  // JID server lain (mis. @newsletter, @broadcast): tidak ada nomor HP yang
-  // bisa diformat — tampilkan JID mentah. (Dulu di sini tertulis `isGroup`
-  // tanpa nilai — variabel itu tidak ada; ReferenceError ini membuat halaman
-  // Activity 500 setiap ada pesan dari channel newsletter di feed.)
   return { label: raw, title: raw, raw, phone: null, isGroup: group, resolvedVia: 'fallback' };
 };
 
-// Resolve BANYAK jid sekaligus (satu query Contacts untuk semua).
-// entries: [{ jid, accountId, senderName }]
-// getSock: (accountId) => sock | null — dipakai untuk live lookup grup.
-// Mengembalikan Map: jid -> hasil resolveDisplay.
+// Resolve BANYAK jid sekaligus per-accountId (satu query Contacts untuk semua).
 const resolveMany = async (entries, userId, getSock) => {
-  const unique = new Map(); // jid -> entry pertama (senderName ikut entry itu)
-  for (const e of entries || []) {
-    if (e && e.jid && !unique.has(e.jid)) unique.set(e.jid, e);
-  }
-  const jids = [...unique.keys()];
+  const unique = new Map(); // `${accountId}:${jid}` -> entry pertama
+  const accountIdSet = new Set();
+  const jidSet = new Set();
 
-  const contacts = (userId && jids.length > 0)
-    ? await Contact.findAll({ where: { userId, jid: { [Op.in]: jids } } })
-    : [];
-  const contactMap = new Map(contacts.map((c) => [c.jid, c]));
+  for (const e of entries || []) {
+    if (!e || !e.jid) continue;
+    const key = labelKey(e.accountId, e.jid);
+    if (!unique.has(key)) unique.set(key, e);
+    if (e.accountId) accountIdSet.add(e.accountId);
+    jidSet.add(e.jid);
+  }
+
+  const accountIds = [...accountIdSet];
+  const jids = [...jidSet];
+
+  const contacts = (accountIds.length > 0 && jids.length > 0)
+    ? await Contact.findAll({ where: { accountId: { [Op.in]: accountIds }, jid: { [Op.in]: jids } } })
+    : (userId && jids.length > 0
+      ? await Contact.findAll({ where: { userId, jid: { [Op.in]: jids } } })
+      : []);
+
+  const contactMap = new Map(contacts.map((c) => [labelKey(c.accountId, c.jid), c]));
+
+  // Preload baris @s.whatsapp.net untuk LID yang sudah punya phone agar tidak perlu N+1 query saat render.
+  const extraPnJids = [];
+  for (const c of contacts) {
+    if (c.phone && isLidJid(c.jid)) {
+      const pnJid = `${c.phone}@s.whatsapp.net`;
+      if (!contactMap.has(labelKey(c.accountId, pnJid))) {
+        extraPnJids.push(pnJid);
+      }
+    }
+  }
+  if (extraPnJids.length > 0 && accountIds.length > 0) {
+    const pnRows = await Contact.findAll({
+      where: { accountId: { [Op.in]: accountIds }, jid: { [Op.in]: [...new Set(extraPnJids)] } },
+    });
+    for (const r of pnRows) {
+      contactMap.set(labelKey(r.accountId, r.jid), r);
+    }
+  }
 
   const budget = { remaining: DEFAULT_LIVE_BUDGET };
   const out = new Map();
-  for (const jid of jids) {
-    const entry = unique.get(jid);
+  for (const [key, entry] of unique.entries()) {
     const sock = typeof getSock === 'function' ? (getSock(entry.accountId) || null) : null;
-    // Satu JID aneh tidak boleh menumbangkan seluruh halaman: bila resolve
-    // satu entri gagal, pakai JID mentah sebagai label dan lanjutkan.
     try {
-      out.set(jid, await resolveDisplay(jid, userId, {
+      out.set(key, await resolveDisplay(entry.jid, userId, {
+        accountId: entry.accountId || null,
         sock,
         senderName: entry.senderName || null,
         contactMap,
         budget,
       }));
     } catch (err) {
-      logger.warn(`[resolver] resolveDisplay gagal untuk ${jid}: ${err.message}`);
-      out.set(jid, { label: jid, title: jid, raw: jid, phone: null, isGroup: isGroupJid(jid), resolvedVia: 'fallback' });
+      logger.warn(`[resolver] resolveDisplay gagal untuk ${entry.jid}: ${err.message}`);
+      out.set(key, { label: entry.jid, title: entry.jid, raw: entry.jid, phone: null, isGroup: isGroupJid(entry.jid), resolvedVia: 'fallback' });
     }
   }
   return out;
+};
+
+const lookupLabel = (labels, accountId, jid) => {
+  if (!labels || !jid) return null;
+  return labels.get(labelKey(accountId, jid)) || labels.get(jid) || null;
 };
 
 // Susun label satu baris pesan masuk dari hasil resolveMany:
@@ -194,8 +222,8 @@ const composeMessageLabel = (msg, labels) => {
   const senderKey = msg.senderId || from;
 
   if (groupId) {
-    const group = labels.get(groupId);
-    const sender = senderKey && senderKey !== groupId ? labels.get(senderKey) : null;
+    const group = lookupLabel(labels, msg.accountId, groupId);
+    const sender = senderKey && senderKey !== groupId ? lookupLabel(labels, msg.accountId, senderKey) : null;
     const groupLabel = group ? group.label : groupId;
     const senderLabel = sender ? sender.label : (senderKey && senderKey !== groupId ? (msg.senderName || null) : null);
     return {
@@ -204,9 +232,9 @@ const composeMessageLabel = (msg, labels) => {
     };
   }
 
-  const resolved = senderKey ? labels.get(senderKey) : null;
+  const resolved = senderKey ? lookupLabel(labels, msg.accountId, senderKey) : null;
   if (resolved) return { label: resolved.label, title: resolved.title };
   return { label: msg.senderName || from || '—', title: from || '' };
 };
 
-module.exports = { resolveDisplay, resolveMany, composeMessageLabel, isGroupJid, isLidJid };
+module.exports = { resolveDisplay, resolveMany, composeMessageLabel, lookupLabel, labelKey, isGroupJid, isLidJid };

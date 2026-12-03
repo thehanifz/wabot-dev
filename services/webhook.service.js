@@ -1,23 +1,11 @@
 const axios = require('axios');
+const https = require('https');
 const { WhatsAppAccount } = require('../models');
 const logger = require('../config/logger');
 const crypto = require('crypto');
-const dns = require('dns').promises;
+const { validateWebhookUrl, resolveAndAssertPublicHost } = require('./url-validator.service');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// REQ-17: Helper to check if IP is private (DNS rebinding SSRF prevention)
-const isPrivateAddress = (ip) => {
-    if (ip === '127.0.0.1' || ip === '::1' || ip === '0.0.0.0') return true;
-    if (ip.startsWith('10.')) return true;
-    if (ip.startsWith('192.168.')) return true;
-    if (ip.startsWith('172.')) {
-        const parts = ip.split('.').map(Number);
-        if (parts.length === 4 && parts[1] >= 16 && parts[1] <= 31) return true;
-    }
-    if (ip.startsWith('169.254.')) return true; // AWS metadata
-    return false;
-};
 
 const sanitizeWebhookData = (data) => {
     if (!data || typeof data !== 'object') {
@@ -27,6 +15,24 @@ const sanitizeWebhookData = (data) => {
     const sanitized = { ...data };
     delete sanitized.accountId;
     return sanitized;
+};
+
+const createPinnedHttpsAgent = (pinnedRecord) => new https.Agent({
+    lookup: (_hostname, options, callback) => {
+        if (options && options.all) {
+            return callback(null, [{ address: pinnedRecord.address, family: pinnedRecord.family }]);
+        }
+        return callback(null, pinnedRecord.address, pinnedRecord.family);
+    }
+});
+
+const signWebhookPayload = (bodyString, signingKey) => {
+    if (!signingKey || typeof signingKey !== 'string') return null;
+    const signature = crypto
+        .createHmac('sha256', signingKey)
+        .update(bodyString)
+        .digest('hex');
+    return `sha256=${signature}`;
 };
 
 const sendWebhook = async (type, data) => {
@@ -42,6 +48,18 @@ const sendWebhook = async (type, data) => {
             return false;
         }
 
+        let validatedUrl;
+        let pinnedRecord;
+        try {
+            validatedUrl = validateWebhookUrl(account.webhookUrl);
+            if (!validatedUrl) return false;
+            const parsedUrl = new URL(validatedUrl);
+            pinnedRecord = await resolveAndAssertPublicHost(parsedUrl.hostname);
+        } catch (ssrfError) {
+            logger.warn(`[SSRF-BLOCK] Webhook ditolak: ${ssrfError.message}`);
+            return false;
+        }
+
         const payload = {
             sessionId,
             type,
@@ -49,43 +67,27 @@ const sendWebhook = async (type, data) => {
             data: sanitizeWebhookData(data),
         };
 
-        // REQ-17: Runtime DNS re-validation to prevent DNS rebinding attacks
-        try {
-            const hostname = new URL(account.webhookUrl).hostname;
-            const { address } = await dns.lookup(hostname);
-            if (isPrivateAddress(address)) {
-                logger.warn(`[SSRF-BLOCK] Webhook DNS resolved to private IP ${address}, blocked.`);
-                return false;
-            }
-        } catch (dnsError) {
-            logger.warn(`[DNS-LOOKUP] Webhook DNS lookup failed: ${dnsError.message}`);
-            return false;
-        }
-
-        // REQ-28: Prepare headers with HMAC signature if WEBHOOK_SECRET is set
+        const bodyString = JSON.stringify(payload);
         const headers = { 'Content-Type': 'application/json' };
-        const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
-        if (WEBHOOK_SECRET) {
-            const bodyString = JSON.stringify(payload);
-            const signature = crypto
-                .createHmac('sha256', WEBHOOK_SECRET)
-                .update(bodyString)
-                .digest('hex');
-            headers['X-WA-Signature'] = `sha256=${signature}`;
+        const signingKey = account.apiKey || process.env.WEBHOOK_SECRET;
+        const signatureHeader = signWebhookPayload(bodyString, signingKey);
+        if (signatureHeader) {
+            headers['X-WA-Signature'] = signatureHeader;
         }
 
+        const httpsAgent = createPinnedHttpsAgent(pinnedRecord);
         let lastError = null;
-        const maxAttempts = 2;  // REQ-18: Reduce from 3 to 2 retries
+        const maxAttempts = 2;
 
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
             try {
-                // REQ-18: Harden axios call with timeout, maxContentLength, maxBodyLength, no redirects
-                await axios.post(account.webhookUrl, payload, {
-                    timeout: 5000,              // 5s total connection + response (reduced from 10s)
-                    maxContentLength: 102400,   // 100KB max response body
-                    maxBodyLength: 512000,      // 500KB max request body
-                    headers: headers,
-                    maxRedirects: 0,            // Do not follow redirects
+                await axios.post(validatedUrl, bodyString, {
+                    timeout: 5000,
+                    maxContentLength: 102400,
+                    maxBodyLength: 512000,
+                    headers,
+                    maxRedirects: 0,
+                    httpsAgent,
                 });
                 return true;
             } catch (error) {
@@ -103,4 +105,4 @@ const sendWebhook = async (type, data) => {
     }
 };
 
-module.exports = { sendWebhook };
+module.exports = { sendWebhook, signWebhookPayload };

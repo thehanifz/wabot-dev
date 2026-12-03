@@ -51,55 +51,43 @@ app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(cookieParser());
-app.use(helmet.contentSecurityPolicy({
-    directives: {
-        'default-src': ["'self'"],
-
-        // Script: self + CDN yang dipakai UI
-        'script-src': [
-            "'self'",
-            "'unsafe-inline'",                              // Diperlukan oleh Tailwind CDN (inline config)
-            "'unsafe-eval'",                                // Diperlukan oleh Alpine.js v3
-            "https://cdn.tailwindcss.com",
-            "https://cdn.jsdelivr.net",                    // Alpine.js
-            "https://unpkg.com",                           // Lucide Icons
-            "https://cdnjs.cloudflare.com",
-            "https://static.cloudflareinsights.com",       // Cloudflare Web Analytics beacon
-        ],
-
-        // Event handler inline (onclick="..."): diatur directive TERPISAH
-        // 'script-src-attr' — default Helmet 'none', TIDAK ikut 'unsafe-inline'
-        // dari 'script-src'. Tanpa ini semua tombol onclick diblokir browser
-        // (Batal/Disconnect/Hapus tidak jalan walau fungsinya sudah benar).
-        'script-src-attr': ["'unsafe-inline'"],
-
-        // Style: self + CDN yang dipakai UI
-        'style-src': [
-            "'self'",
-            "'unsafe-inline'",                             // Diperlukan oleh Tailwind CDN (inject style tag)
-            "https://cdn.jsdelivr.net",                    // DaisyUI
-            "https://fonts.googleapis.com",
-            "https://cdnjs.cloudflare.com",
-        ],
-
-        // Font: self + Google Fonts
-        'font-src': [
-            "'self'",
-            "https://fonts.gstatic.com",
-            "https://cdnjs.cloudflare.com",
-        ],
-
-        // Gambar: self + data URI (untuk SVG inline di hero)
-        'img-src': ["'self'", "data:", "https://*"],
-
-        // WebSocket untuk Socket.IO
-        // Tambah cloudflareinsights untuk analytics beacon reporting
-        'connect-src': [
-            "'self'",
-            "ws:",
-            "wss:",
-            "https://cloudflareinsights.com",             // Analytics beacon POST endpoint
-        ],
+// TODO(security): 'unsafe-inline' and 'unsafe-eval' are kept temporarily because
+// the views load Tailwind Play CDN and Alpine.js v3 without a build step.
+app.use(helmet({
+    contentSecurityPolicy: {
+        directives: {
+            'default-src': ["'self'"],
+            'script-src': [
+                "'self'",
+                "'unsafe-inline'",
+                "'unsafe-eval'",
+                "https://cdn.tailwindcss.com",
+                "https://cdn.jsdelivr.net",
+                "https://unpkg.com",
+                "https://cdnjs.cloudflare.com",
+                "https://static.cloudflareinsights.com",
+            ],
+            'script-src-attr': ["'unsafe-inline'"],
+            'style-src': [
+                "'self'",
+                "'unsafe-inline'",
+                "https://cdn.jsdelivr.net",
+                "https://fonts.googleapis.com",
+                "https://cdnjs.cloudflare.com",
+            ],
+            'font-src': [
+                "'self'",
+                "https://fonts.gstatic.com",
+                "https://cdnjs.cloudflare.com",
+            ],
+            'img-src': ["'self'", "data:", "https://*"],
+            'connect-src': [
+                "'self'",
+                "ws:",
+                "wss:",
+                "https://cloudflareinsights.com",
+            ],
+        },
     },
 }));
 
@@ -112,6 +100,7 @@ const sessionMiddleware = session({
     saveUninitialized: false,
     cookie: {
         httpOnly: true,
+        sameSite: 'lax',
         secure: process.env.NODE_ENV === 'production',
         maxAge: 24 * 60 * 60 * 1000
     },

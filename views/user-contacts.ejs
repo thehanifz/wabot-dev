@@ -10,56 +10,69 @@
       <%- include('partials/core/flash-alert') %>
       <%- include('partials/core/page-header', {
         pageTitle: 'Kontak',
-        pageSubtitle: 'Nama pengirim & grup dari nomor WhatsApp Anda. Nama diisi otomatis dari kontak HP, pushName, atau USync — ubah manual di sini, nama manual tidak akan ditimpa otomatis.'
+        pageSubtitle: 'Kontak & grup tersinkron otomatis per device dari buku alamat HP, pushName, dan USync — diurutkan berdasarkan nama.'
       }) %>
-
-      <!-- Tambah manual -->
-      <div class="card bg-base-100 border border-base-300/70 shadow-sm mb-4">
-        <div class="card-body p-5">
-          <h2 class="font-semibold text-sm mb-3">Tambah / petakan manual</h2>
-          <form method="POST" action="/users/contacts" class="flex flex-col sm:flex-row gap-2">
-            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-            <input type="text" name="jid" required placeholder="JID — mis. 62812xxxx@s.whatsapp.net / 12345@lid / 12036xxxx@g.us" class="input input-sm input-bordered flex-1 font-mono">
-            <input type="text" name="name" required placeholder="Nama" class="input input-sm input-bordered sm:w-64">
-            <button type="submit" class="btn btn-sm btn-primary gap-2"><i data-lucide="plus" class="w-4 h-4"></i>Simpan</button>
-          </form>
-          <p class="text-xs text-base-content/50 mt-2">Bila JID sudah ada, namanya diperbarui dan ditandai manual.</p>
-        </div>
-      </div>
 
       <div class="card bg-base-100 border border-base-300/70 shadow-sm">
         <div class="card-body p-5">
-          <!-- Filter -->
+          <!-- Filter & Pilih Device -->
           <div class="flex flex-col sm:flex-row gap-3 mb-5">
             <form method="GET" action="/users/contacts" class="flex gap-2 flex-wrap">
-              <input type="text" name="q" value="<%= filterQ %>" placeholder="Cari nama / JID / nomor…" class="input input-sm input-bordered w-64">
-              <select name="type" class="select select-sm select-bordered" onchange="this.form.submit()">
+              <% if (userDevices && userDevices.length > 0) { %>
+              <select name="device" class="select select-sm select-bordered font-medium" onchange="this.form.submit()">
+                <% if (userDevices.length > 1) { %>
+                <option value="" <%= selectedDeviceId === null ? 'selected' : '' %>>-- Pilih Device --</option>
+                <% } %>
+                <% userDevices.forEach(dev => { %>
+                <option value="<%= dev.id %>" <%= selectedDeviceId === dev.id ? 'selected' : '' %>>
+                  <%= dev.name %> (<%= dev.status === 'connected' ? 'Online' : dev.status %>)
+                </option>
+                <% }) %>
+              </select>
+              <% } %>
+              <input type="text" name="q" value="<%= filterQ %>" placeholder="Cari nama / JID / nomor…" class="input input-sm input-bordered w-60" <%= needsDeviceSelection ? 'disabled' : '' %>>
+              <select name="type" class="select select-sm select-bordered" onchange="this.form.submit()" <%= needsDeviceSelection ? 'disabled' : '' %>>
                 <option value="" <%= filterType === '' ? 'selected' : '' %>>Semua Tipe</option>
                 <option value="contact" <%= filterType === 'contact' ? 'selected' : '' %>>Kontak</option>
                 <option value="group" <%= filterType === 'group' ? 'selected' : '' %>>Grup</option>
               </select>
-              <select name="source" class="select select-sm select-bordered" onchange="this.form.submit()">
+              <select name="source" class="select select-sm select-bordered" onchange="this.form.submit()" <%= needsDeviceSelection ? 'disabled' : '' %>>
                 <option value="" <%= filterSource === '' ? 'selected' : '' %>>Semua Sumber</option>
-                <option value="manual" <%= filterSource === 'manual' ? 'selected' : '' %>>Manual</option>
-                <option value="pushName" <%= filterSource === 'pushName' ? 'selected' : '' %>>PushName</option>
                 <option value="contacts-event" <%= filterSource === 'contacts-event' ? 'selected' : '' %>>Kontak HP</option>
+                <option value="pushName" <%= filterSource === 'pushName' ? 'selected' : '' %>>PushName</option>
                 <option value="usync" <%= filterSource === 'usync' ? 'selected' : '' %>>USync</option>
                 <option value="group-metadata" <%= filterSource === 'group-metadata' ? 'selected' : '' %>>Info Grup</option>
               </select>
-              <button type="submit" class="btn btn-sm btn-ghost">Filter</button>
+              <button type="submit" class="btn btn-sm btn-ghost" <%= needsDeviceSelection ? 'disabled' : '' %>>Filter</button>
             </form>
             <div class="ml-auto flex items-center gap-2 self-center">
+              <% if (!needsDeviceSelection && userDevices && userDevices.length > 0) { %>
               <form method="POST" action="/users/contacts/refresh-names" class="inline">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                <button type="submit" class="btn btn-sm btn-outline gap-2" title="Petakan LID tanpa nomor HP lewat USync (maks. 20 per klik), lalu pakai nama buku alamat bila ada">
+                <input type="hidden" name="device" value="<%= selectedDeviceId || '' %>">
+                <button type="submit" class="btn btn-sm btn-outline gap-2" title="Sinkron ulang kontak & petakan LID tanpa nomor HP lewat USync">
                   <i data-lucide="refresh-cw" class="w-4 h-4"></i>Perbarui nama
                 </button>
               </form>
               <span class="text-xs text-base-content/50"><%= totalCount %> kontak ditemukan</span>
+              <% } %>
             </div>
           </div>
 
-          <% if (contacts && contacts.length > 0) { %>
+          <% if (!userDevices || userDevices.length === 0) { %>
+          <%- include('partials/core/empty-state', {
+            emptyIcon: 'smartphone',
+            emptyTitle: 'Belum ada device',
+            emptyDesc: 'Tambahkan dan hubungkan device WhatsApp terlebih dahulu untuk menyinkronkan kontak.',
+            emptyAction: '<a href="/users/devices/new" class="btn btn-primary btn-sm gap-2"><i data-lucide="plus" class="w-4 h-4"></i>Add Device</a>'
+          }) %>
+          <% } else if (needsDeviceSelection) { %>
+          <%- include('partials/core/empty-state', {
+            emptyIcon: 'smartphone',
+            emptyTitle: 'Pilih device terlebih dahulu',
+            emptyDesc: 'Anda memiliki beberapa device. Pilih salah satu device pada menu dropdown di atas untuk melihat daftar kontaknya.'
+          }) %>
+          <% } else if (contacts && contacts.length > 0) { %>
           <div class="overflow-x-auto">
             <table class="table table-sm">
               <thead>
@@ -70,7 +83,6 @@
                   <th>Tipe</th>
                   <th>Sumber</th>
                   <th>Terakhir Terlihat</th>
-                  <th>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -79,7 +91,7 @@
                   <td class="text-sm font-medium">
                     <%= c.name || '—' %>
                   </td>
-                  <td class="font-mono text-xs text-base-content/80 max-w-[220px] truncate" title="<%= c.jid %>"><%= c.jid %></td>
+                  <td class="font-mono text-xs text-base-content/80 max-w-[240px] truncate" title="<%= c.jid %>"><%= c.jid %></td>
                   <td class="text-xs text-base-content/80 font-mono"><%= c.phone || '—' %></td>
                   <td>
                     <% if (c.type === 'group') { %>
@@ -89,9 +101,7 @@
                     <% } %>
                   </td>
                   <td>
-                    <% if (c.source === 'manual') { %>
-                    <span class="badge badge-success badge-sm">Manual</span>
-                    <% } else if (c.source === 'contacts-event') { %>
+                    <% if (c.source === 'contacts-event') { %>
                     <span class="badge badge-sm">Kontak HP</span>
                     <% } else if (c.source === 'usync') { %>
                     <span class="badge badge-sm">USync</span>
@@ -103,17 +113,6 @@
                   </td>
                   <td class="text-xs text-base-content/50 whitespace-nowrap">
                     <%= c.lastSeenAt ? new Date(c.lastSeenAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '—' %>
-                  </td>
-                  <td class="whitespace-nowrap">
-                    <form method="POST" action="/users/contacts/<%= c.id %>" class="inline-flex gap-1">
-                      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                      <input type="text" name="name" value="<%= c.name || '' %>" placeholder="Nama baru" class="input input-xs input-bordered w-32">
-                      <button type="submit" class="btn btn-xs btn-ghost" title="Simpan nama (jadi manual)">Simpan</button>
-                    </form>
-                    <form method="POST" action="/users/contacts/<%= c.id %>/delete" class="inline" onsubmit="return confirm('Hapus kontak ini? Tampilannya kembali ke nama/nomor otomatis.')">
-                      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                      <button type="submit" class="btn btn-xs btn-ghost text-error" title="Hapus">Hapus</button>
-                    </form>
                   </td>
                 </tr>
                 <% }) %>
@@ -131,7 +130,7 @@
             <% if (totalPages > 1) { %>
             <nav class="join mx-auto sm:mx-0" aria-label="Navigasi halaman kontak">
               <% if (currentPage > 1) { %>
-              <a href="/users/contacts?page=<%= currentPage - 1 %>&q=<%= encodeURIComponent(filterQ) %>&type=<%= encodeURIComponent(filterType) %>&source=<%= encodeURIComponent(filterSource) %>"
+              <a href="/users/contacts?device=<%= encodeURIComponent(selectedDeviceId || '') %>&page=<%= currentPage - 1 %>&q=<%= encodeURIComponent(filterQ) %>&type=<%= encodeURIComponent(filterType) %>&source=<%= encodeURIComponent(filterSource) %>"
                  class="join-item btn btn-sm btn-ghost" aria-label="Halaman sebelumnya" title="Sebelumnya">‹</a>
               <% } else { %>
               <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">‹</span>
@@ -140,13 +139,13 @@
                 <% if (item === 'ellipsis') { %>
                 <span class="join-item btn btn-sm btn-ghost btn-disabled px-2" aria-hidden="true">…</span>
                 <% } else { %>
-                <a href="/users/contacts?page=<%= item %>&q=<%= encodeURIComponent(filterQ) %>&type=<%= encodeURIComponent(filterType) %>&source=<%= encodeURIComponent(filterSource) %>"
+                <a href="/users/contacts?device=<%= encodeURIComponent(selectedDeviceId || '') %>&page=<%= item %>&q=<%= encodeURIComponent(filterQ) %>&type=<%= encodeURIComponent(filterType) %>&source=<%= encodeURIComponent(filterSource) %>"
                    class="join-item btn btn-sm <%= currentPage === item ? 'btn-primary' : 'btn-ghost' %>"
                    <% if (currentPage === item) { %>aria-current="page"<% } %>><%= item %></a>
                 <% } %>
               <% }) %>
               <% if (currentPage < totalPages) { %>
-              <a href="/users/contacts?page=<%= currentPage + 1 %>&q=<%= encodeURIComponent(filterQ) %>&type=<%= encodeURIComponent(filterType) %>&source=<%= encodeURIComponent(filterSource) %>"
+              <a href="/users/contacts?device=<%= encodeURIComponent(selectedDeviceId || '') %>&page=<%= currentPage + 1 %>&q=<%= encodeURIComponent(filterQ) %>&type=<%= encodeURIComponent(filterType) %>&source=<%= encodeURIComponent(filterSource) %>"
                  class="join-item btn btn-sm btn-ghost" aria-label="Halaman berikutnya" title="Berikutnya">›</a>
               <% } else { %>
               <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">›</span>
@@ -160,7 +159,7 @@
           <%- include('partials/core/empty-state', {
             emptyIcon: 'users',
             emptyTitle: 'Belum ada kontak',
-            emptyDesc: 'Kontak terisi otomatis dari pesan masuk dan kontak HP. Tambahkan manual lewat form di atas.'
+            emptyDesc: 'Kontak akan terisi otomatis saat device terhubung dan menerima pesan. Klik "Perbarui nama" untuk memicu sinkronisasi ulang.'
           }) %>
           <% } %>
         </div>

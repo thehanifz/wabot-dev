@@ -59,7 +59,7 @@
                     <% } %>
                   </td>
                   <td class="font-mono text-xs">
-                    <% if (log.type === 'outgoing') { %><%= d.recipient %><% } else { %><%= d.from || d.sender || '—' %><% } %>
+                    <% if (log.type === 'outgoing') { %><%= d.recipient %><% } else { %><%= d.from || d.senderId || '—' %><% } %>
                   </td>
                   <td class="text-xs text-base-content/60"><%= acct ? acct.name : '—' %></td>
                   <td class="text-xs text-base-content/50">
@@ -79,6 +79,19 @@
                 <% }) %>
               </tbody>
             </table>
+          </div>
+          <div class="flex items-center justify-between mt-4 pt-3 border-t border-base-200">
+            <span class="text-xs text-base-content/50">Halaman <%= currentPage %></span>
+            <div class="join">
+              <% if (currentPage > 1) { %>
+              <a href="/admin/logs?page=<%= currentPage - 1 %>&type=<%= encodeURIComponent(filterType) %>&status=<%= encodeURIComponent(filterStatus) %>"
+                 class="join-item btn btn-xs btn-ghost">« Prev</a>
+              <% } %>
+              <% if (logs.length >= 50) { %>
+              <a href="/admin/logs?page=<%= currentPage + 1 %>&type=<%= encodeURIComponent(filterType) %>&status=<%= encodeURIComponent(filterStatus) %>"
+                 class="join-item btn btn-xs btn-ghost">Next »</a>
+              <% } %>
+            </div>
           </div>
           <% } else { %>
           <%- include('partials/core/empty-state', {

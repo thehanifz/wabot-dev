@@ -22,7 +22,7 @@
 'use strict';
 
 const { WhatsAppAccount } = require('../../models');
-const { upsertContact } = require('../contact.service');
+const { bulkUpsertContacts } = require('../contact.service');
 const { handleContactsUpsert } = require('./contact.handler');
 const logger = require('../../config/logger');
 
@@ -45,13 +45,18 @@ const handleHistorySync = async (history, accountId) => {
       await handleContactsUpsert(contacts, accountId);
     }
 
-    // 2. Nama chat 1:1 (percakapan) — mengisi nama + nomor HP kontak.
+    // 2. Nama chat 1:1 (percakapan) — mengisi nama + nomor HP kontak (termasuk JID @s.whatsapp.net tanpa nama untuk bahan reverse lookup).
     if (chatCount > 0) {
+      const chatItems = [];
       for (const chat of chats) {
         const jid = chat && chat.id;
+        if (!isIndividualJid(jid)) continue;
         const name = cleanName(chat && chat.name);
-        if (!isIndividualJid(jid) || !name) continue;
-        await upsertContact({ userId: account.userId, jid, name, source: 'pushName' });
+        if (!name && !jid.endsWith('@s.whatsapp.net')) continue;
+        chatItems.push({ jid, name, source: 'pushName' });
+      }
+      if (chatItems.length > 0) {
+        await bulkUpsertContacts(account.userId, account.id, chatItems);
       }
     }
   } catch (err) {

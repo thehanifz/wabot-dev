@@ -12,7 +12,7 @@
 'use strict';
 
 const { WhatsAppAccount } = require('../../models');
-const { upsertContact, applyPhoneBookName, phoneFromJid } = require('../contact.service');
+const { bulkUpsertContacts, applyPhoneBookName, phoneFromJid } = require('../contact.service');
 const logger = require('../../config/logger');
 
 // Normalisasi nilai mentah menjadi JID @lid / @s.whatsapp.net (atau null).
@@ -32,44 +32,48 @@ const asPhoneJid = (v) => {
 const handleContactsUpsert = async (contacts, accountId) => {
   try {
     if (!Array.isArray(contacts) || contacts.length === 0) return;
-    // Log diagnostik: membedakan "WhatsApp tidak mengirim" vs "dikirim tapi tak bernama".
     const named = contacts.filter((c) => c && c.name && String(c.name).trim()).length;
     const withLid = contacts.filter((c) => c && (c.lid || c.jid)).length;
     logger.info(`[kontak] upsert akun ${accountId}: ${contacts.length} entri (dgn nama: ${named}, dgn lid/jid: ${withLid})`);
     const account = await WhatsAppAccount.findByPk(accountId);
     if (!account) return;
 
+    const bulkItems = [];
+    const lidMappings = [];
+
     for (const c of contacts) {
       const jid = c && c.id;
       if (!jid || typeof jid !== 'string') continue;
-      // Nama dari buku alamat HP (c.name) lebih utama; fallback ke notify name.
-      // Sumber dicatat sesuai asal nama agar peringkat upsert bekerja:
-      // 'contacts-event' HANYA bila nama memang dari buku alamat; bila jatuh
-      // ke notify/verifiedName, sumbernya 'pushName' (peringkat lebih rendah).
       const addressBookName = c.name && String(c.name).trim() ? String(c.name).trim() : null;
       const fallbackName = c.notify && String(c.notify).trim()
         ? String(c.notify).trim()
         : (c.verifiedName && String(c.verifiedName).trim() ? String(c.verifiedName).trim() : null);
       const name = addressBookName || fallbackName || null;
-      if (name) {
-        await upsertContact({
-          userId: account.userId,
+
+      if (name || jid.endsWith('@s.whatsapp.net')) {
+        bulkItems.push({
           jid,
           name,
           source: addressBookName ? 'contacts-event' : 'pushName',
         });
       }
-      // Pemetaan LID <-> nomor HP dari field id/lid/jid entri ini.
-      // Dijalankan juga bila entri tanpa nama (pemetaan tetap berharga).
+
       const phoneJid = asPhoneJid(c.jid) || asPhoneJid(jid);
       const lidJid = asLidJid(c.lid) || asLidJid(jid);
       if (phoneJid && lidJid && phoneJid !== lidJid) {
         const phone = phoneFromJid(phoneJid);
         if (phone) {
-          await upsertContact({ userId: account.userId, jid: lidJid, phone, source: 'usync' });
-          await applyPhoneBookName(account.userId, lidJid, phone);
+          bulkItems.push({ jid: lidJid, phone, source: 'usync' });
+          lidMappings.push({ lidJid, phone });
         }
       }
+    }
+
+    if (bulkItems.length > 0) {
+      await bulkUpsertContacts(account.userId, account.id, bulkItems);
+    }
+    for (const { lidJid, phone } of lidMappings) {
+      await applyPhoneBookName(account.id, lidJid, phone);
     }
   } catch (err) {
     logger.error(`[kontak] handleContactsUpsert gagal (akun ${accountId}): ${err.message}`);

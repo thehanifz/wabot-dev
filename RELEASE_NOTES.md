@@ -4,6 +4,34 @@ Dokumen ini mencatat semua perubahan dan peningkatan signifikan di setiap versi 
 
 ---
 
+## v4.1.0 — Edisi Web Messaging, Blast, Kontak Per-Device & Upload Hardening
+**Dirilis pada: 3 Desember 2026**
+
+Rilis penyempurnaan operasional yang menambahkan kemampuan **kirim pesan & blast langsung dari web dengan status realtime**, **isolasi kontak per device**, serta **perbaikan validasi upload media** dan cakupan unit test.
+
+### 💬 Optimalisasi Menu Messages (`/users/messages`)
+- **New Message & Blast Modal** (`controllers/messagePages.controller.js`, `views/user-messages.ejs`)
+  - Kirim ke satu atau banyak penerima sekaligus (hingga **200** penerima teks, atau **50** penerima dengan lampiran media).
+  - Pilih penerima dari daftar kontak & grup device via `GET /users/messages/contacts`, dengan **kontak yang sudah dipilih otomatis ditampilkan di urutan paling atas** beserta badge `Dipilih`.
+  - Input nomor/JID manual dengan normalisasi otomatis (`08...`, `+62...`, `@s.whatsapp.net`, `@lid`, `@g.us`) dan deduplikasi (`services/recipient.helper.js`).
+  - Personalisasi template `{nama}` secara otomatis dari kontak tersimpan (dengan opsi sapaan cadangan `nameFallback`).
+  - Opsi **jeda antar pesan blast** (`0`, `3`, `5`, `10` detik + jitter) yang dijalankan per akun di `services/queue.service.js`.
+  - Lampiran media kondisional mengikuti izin device (`allowMedia`, `maxFileSize`, `allowedMimeTypes`) dengan token CSRF multipart aman.
+- **Monitoring Antrean & Realtime Status**
+  - KPI ringkas (`Total`, `Sent`, `Pending`, `Failed`), pencarian `q`, modal **Detail**, serta tombol **Retry** (`failed`) dan **Batal** (`pending`).
+  - Worker antrean (`services/queue.service.js`) memancarkan event Socket.IO `outgoing-message-status` ke pemilik akun saat status berubah ke `sent`/`failed`, dilengkapi sinkronisasi `GET /users/messages/statuses` agar baris `pending` langsung ter-update tanpa refresh manual.
+
+### 👥 Isolasi & Deduplikasi Kontak Per Device (`/users/contacts`)
+- Migrasi `migrations/20261203141500-scope-contacts-per-account.js` dan `services/contact.service.js`: kontak dipisahkan secara ketat per `accountId` untuk pengguna multi-device, disortir alfabetis berdasarkan nama, dan dideduplikasi antara entri `@lid` dan `@s.whatsapp.net`.
+- Dropdown filter device di `/users/contacts` otomatis meminta pemilihan device terlebih dahulu bila pengguna memiliki lebih dari 1 device, serta menghapus fitur pemetaan manual karena resolusi kontak berjalan otomatis.
+
+### 🛡️ Perbaikan Upload Media & Hardening
+- **Perbaikan `file-type` ESM (`services/media-upload.helper.js`, `middleware/upload.middleware.js`)**: Mengganti `require('file-type')` yang gagal pada versi ESM dengan `await import('file-type')`, menambahkan pemetaan magic-bytes untuk dokumen OOXML (`.docx`, `.xlsx`, `.pptx`), Legacy Office (`.doc`, `.xls`, `.ppt`), container Ogg (`audio/ogg`, `audio/oga`), dan teks aman, serta menolak MIME berbahaya (`text/html`, `image/svg+xml`, skrip).
+- **Security & Testing**: Penambahan helper validasi URL SSRF (`services/url-validator.service.js`), auth helper (`services/api-auth.helper.js`), media helper (`services/media-response.helper.js`), serta suite unit test `tests/contacts.test.js`, `tests/messages.test.js`, dan `tests/security.test.js` (`node --test`).
+- **Sinkronisasi `.env.example`**: Pembersihan komentar tidak valid, penghapusan variabel usang (SQLite/rate-limit lama), serta penambahan `NODE_ENV`.
+
+---
+
 ## v4.0.0 — Edisi UI/UX Refactor & Dashboard Lengkap
 **Dirilis pada: 2 Juni 2026**
 

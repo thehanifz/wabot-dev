@@ -1,11 +1,23 @@
 const { Op } = require('sequelize');
 const { WhatsAppAccount, OutgoingMessage } = require('../models');
 const BaileysService = require('./baileys.service');
+const { emitToUser } = require('./socket.service');
 const logger = require('../config/logger');
 
 const MIN_DELAY = 300;  // 0.3 detik
 const MAX_DELAY = 2000; // 2 detik
 let isJobRunning = false;
+const nextAllowedSendAt = new Map(); // accountId -> timestamp ms (untuk jeda opsional blast)
+
+const notifyOutgoingStatus = (userId, message) => {
+    if (!userId || !message) return;
+    emitToUser(userId, 'outgoing-message-status', {
+        id: message.id,
+        accountId: message.accountId,
+        status: message.status,
+        errorMessage: message.errorMessage || null,
+    });
+};
 
 // Fungsi "pekerja" cerdas dengan logika Round-Robin (tidak berubah)
 const processQueue = async () => {
@@ -17,17 +29,26 @@ const processQueue = async () => {
     try {
         const activeAccounts = await WhatsAppAccount.findAll({
             where: { status: 'connected' },
-            attributes: ['id'],
+            attributes: ['id', 'userId'],
+            raw: true,
         });
 
-        const activeAccountIds = activeAccounts.map(acc => acc.id);
-
-        if (activeAccountIds.length === 0) {
-            isJobRunning = false;
+        if (activeAccounts.length === 0) {
             return;
         }
 
-        for (const accountId of activeAccountIds) {
+        for (const account of activeAccounts) {
+            const { id: accountId, userId } = account;
+            // Lewati akun yang socket-nya sedang putus/reconnect sementara agar pesan tetap 'pending'
+            if (!BaileysService.isSocketOpen(accountId)) {
+                continue;
+            }
+
+            const allowedAt = nextAllowedSendAt.get(accountId) || 0;
+            if (Date.now() < allowedAt) {
+                continue;
+            }
+
             const messageToSend = await OutgoingMessage.findOne({
                 where: {
                     accountId: accountId,
@@ -37,10 +58,23 @@ const processQueue = async () => {
             });
 
             if (messageToSend) {
-                // logger.info(`Memproses pesan antrian ID ${messageToSend.id} untuk akun ${accountId}...`);
+                let customDelayMs = 0;
                 try {
                     const { recipient, payload } = messageToSend;
-                    
+                    if (!payload || typeof payload !== 'object') {
+                        await messageToSend.update({
+                            status: 'failed',
+                            errorMessage: 'Payload pesan tidak valid atau korup.',
+                        });
+                        notifyOutgoingStatus(userId, messageToSend);
+                        continue;
+                    }
+
+                    const rawDelay = Number(payload.delayMs || 0);
+                    if (Number.isFinite(rawDelay) && rawDelay > 0) {
+                        customDelayMs = Math.min(Math.max(rawDelay, 500), 30000);
+                    }
+
                     await BaileysService.sendMessage(
                         accountId,
                         recipient,
@@ -48,35 +82,48 @@ const processQueue = async () => {
                         payload.media
                     );
 
-                    await messageToSend.update({ status: 'sent' });
-                    // Log ringan untuk menunjukkan bahwa pesan telah dikirim
-
+                    await messageToSend.update({ status: 'sent', errorMessage: null });
+                    notifyOutgoingStatus(userId, messageToSend);
+                    if (customDelayMs > 0) {
+                        const jitter = Math.floor(Math.random() * 1000);
+                        nextAllowedSendAt.set(accountId, Date.now() + customDelayMs + jitter);
+                    }
                 } catch (error) {
+                    const msg = String(error?.message || '');
+                    // Jika koneksi terputus tepat saat pengiriman, biarkan 'pending' untuk dicoba lagi
+                    if (msg.includes('tidak aktif') || msg.includes('tidak terhubung')) {
+                        logger.warn(`[Queue] Socket akun ${accountId} terputus saat mengirim ID ${messageToSend.id}, tetap pending.`);
+                        continue;
+                    }
                     logger.error(`Gagal mengirim pesan antrian ID ${messageToSend.id}:`, error);
                     await messageToSend.update({
                         status: 'failed',
                         errorMessage: error.message,
                     });
+                    notifyOutgoingStatus(userId, messageToSend);
+                    if (customDelayMs > 0) {
+                        nextAllowedSendAt.set(accountId, Date.now() + customDelayMs);
+                    }
                 }
             }
         }
     } catch (error) {
         logger.error('Terjadi error pada pekerja antrian:', error);
+    } finally {
+        isJobRunning = false;
     }
-
-    isJobRunning = false;
 };
 
 // ================== PERBAIKAN DI SINI ==================
 // Fungsi rekursif untuk menjalankan pekerja dengan delay acak
 const runWorker = async () => {
-    // Tunggu proses saat ini selesai
-    await processQueue(); 
+    try {
+        await processQueue();
+    } catch (err) {
+        logger.error('Unhandled error di queue worker:', err);
+    }
 
-    // Hitung delay acak untuk proses berikutnya
     const randomDelay = Math.floor(Math.random() * (MAX_DELAY - MIN_DELAY + 1)) + MIN_DELAY;
-    
-    // Jadwalkan eksekusi berikutnya setelah jeda acak
     setTimeout(runWorker, randomDelay);
 };
 // =======================================================

@@ -45,7 +45,7 @@
             <!-- QR Code Container -->
             <div id="qr-container-<%= device.id %>" class="<%= device.status === 'qr-code' && device.qrCode ? '' : 'hidden ' %>mt-4 flex flex-col items-center justify-center bg-base-200 rounded-xl p-4">
                <p class="text-xs text-base-content/70 mb-2">Scan QR Code dengan WhatsApp</p>
-               <img id="qr-img-<%= device.id %>" src="<%= device.status === 'qr-code' ? (device.qrCode || '') : '' %>" alt="QR Code" class="w-48 h-48 rounded bg-white p-2 shadow-sm">
+               <img id="qr-img-<%= device.id %>" src="<%= (device.status === 'qr-code' && device.qrCode) ? device.qrCode : 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' %>" alt="QR Code" class="w-48 h-48 rounded bg-white p-2 shadow-sm">
             </div>
 
             <div class="mt-3 pt-3 border-t border-base-200 flex items-center justify-between text-xs text-base-content/50">
@@ -80,7 +80,9 @@
               <button
                 type="button"
                 class="btn btn-ghost btn-sm text-base-content/70 hover:text-primary"
-                @click="openSettings(<%= device.id %>, '<%= device.name %>')">
+                data-account-id="<%= device.id %>"
+                data-account-name="<%= device.name %>"
+                @click="openSettings($el.dataset.accountId, $el.dataset.accountName)">
                 <i data-lucide="settings" class="w-4 h-4"></i>
               </button>
 
@@ -290,11 +292,18 @@
     document.getElementById('modal-account-name').textContent = accountName;
     settingsForm.action = '/dashboard/accounts/settings/' + accountId;
 
+    const setMimeStatusMessage = (text, isError = false) => {
+      const span = document.createElement('span');
+      span.className = (isError ? 'text-error' : 'text-base-content/40') + ' text-xs col-span-2';
+      span.textContent = text;
+      mimeTypeOptionsEl.replaceChildren(span);
+    };
+
     // Reset form sebelum buka
     webhookUrlInput.value = '';
     apiKeyInput.value = '';
     if (maxFileSizeInput) maxFileSizeInput.value = '';
-    mimeTypeOptionsEl.innerHTML = '<span class="text-base-content/40 text-xs col-span-2">Memuat...</span>';
+    setMimeStatusMessage('Memuat...');
 
     // Buka dialog DaisyUI
     settingsModal.showModal();
@@ -306,44 +315,58 @@
         fetch('/api/mime-types'),
       ]);
 
-      let currentAllowedTypes = [];
-
-      if (settingsRes.ok) {
-        const data = await settingsRes.json();
-        webhookUrlInput.value = data.webhookUrl || '';
-        apiKeyInput.value = data.apiKey || '';
-        if (maxFileSizeInput) maxFileSizeInput.value = data.maxFileSize || '';
-        currentAllowedTypes = data.allowedMimeTypes || [];
-
-        // Tampilkan section media hanya jika allowMedia aktif
-        if (data.allowMedia) {
-          mediaContainer.classList.remove('hidden');
-        } else {
-          mediaContainer.classList.add('hidden');
-        }
+      if (!settingsRes.ok) {
+        setMimeStatusMessage('Gagal memuat pengaturan akun. Muat ulang halaman dan coba lagi.', true);
+        return;
       }
 
-      // Render MIME type checkboxes
+      let currentAllowedTypes = [];
+      const data = await settingsRes.json();
+      webhookUrlInput.value = data.webhookUrl || '';
+      apiKeyInput.value = data.apiKey || '';
+      if (maxFileSizeInput) maxFileSizeInput.value = data.maxFileSize || '';
+      currentAllowedTypes = data.allowedMimeTypes || [];
+
+      if (data.allowMedia) {
+        mediaContainer.classList.remove('hidden');
+      } else {
+        mediaContainer.classList.add('hidden');
+      }
+
       if (mimeRes.ok) {
         const mimeList = await mimeRes.json();
         if (Array.isArray(mimeList) && mimeList.length > 0) {
-          mimeTypeOptionsEl.innerHTML = mimeList.map(mime => {
+          const nodes = mimeList.map(mime => {
             const val = typeof mime === 'string' ? mime : mime.value;
             const lbl = typeof mime === 'string' ? mime : (mime.label || mime.value);
-            const isChecked = currentAllowedTypes.includes(val);
-            const safeId = val.replace(/[^a-z0-9]/gi, '-');
-            return `<label class="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" class="checkbox checkbox-sm checkbox-primary"
-                     id="mime-${safeId}" value="${val}" ${isChecked ? 'checked' : ''}>
-              <span class="text-xs font-mono">${lbl}</span>
-            </label>`;
-          }).join('');
+            const labelEl = document.createElement('label');
+            labelEl.className = 'flex items-center gap-2 cursor-pointer';
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'checkbox checkbox-sm checkbox-primary';
+            checkbox.id = 'mime-' + val.replace(/[^a-z0-9]/gi, '-');
+            checkbox.value = val;
+            checkbox.checked = currentAllowedTypes.includes(val);
+
+            const textSpan = document.createElement('span');
+            textSpan.className = 'text-xs font-mono';
+            textSpan.textContent = lbl;
+
+            labelEl.appendChild(checkbox);
+            labelEl.appendChild(textSpan);
+            return labelEl;
+          });
+          mimeTypeOptionsEl.replaceChildren(...nodes);
         } else {
-          mimeTypeOptionsEl.innerHTML = '<span class="text-base-content/40 text-xs col-span-2">Tidak ada tipe file terdaftar.</span>';
+          setMimeStatusMessage('Tidak ada tipe file terdaftar.');
         }
+      } else {
+        setMimeStatusMessage('Gagal memuat daftar tipe file.', true);
       }
     } catch (err) {
       console.error('Failed to load settings:', err);
+      setMimeStatusMessage('Terjadi kesalahan jaringan saat memuat pengaturan.', true);
     }
   };
 </script>

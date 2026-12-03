@@ -1,50 +1,59 @@
 # WA-Bot — WhatsApp Gateway Platform
 
-> **Versi 4.0.0** — Edisi UI/UX Refactor & Dashboard Lengkap
+> **Versi 4.1.0** — Edisi Web Messaging, Blast, Kontak Per-Device & Upload Hardening
 
-WA-Bot adalah platform WhatsApp Gateway multi-sesi yang dibangun di atas Node.js + Baileys. Mendukung multi-device, role-based access (admin/user), autentikasi via Google OAuth, dan integrasi webhook untuk otomasi seperti n8n.
-
-Versi 4.0 adalah rilis besar yang memperkenalkan **design system baru** (Tailwind CSS + DaisyUI + Alpine.js), **partial system modular**, dan **aktivasi penuh seluruh menu dashboard** yang sebelumnya masih Coming Soon.
+WA-Bot adalah platform WhatsApp Gateway multi-sesi yang dibangun di atas Node.js + Baileys. Mendukung multi-device, role-based access (admin/user), autentikasi via Google OAuth & lokal, antrean pengiriman otomatis, serta integrasi webhook HMAC untuk otomasi seperti n8n.
 
 ---
 
-## ✨ Yang Baru di v4.0.0
+## ✨ Yang Baru di v4.1.0
 
-### 🎨 UI/UX Refactor Total (Phase 1)
-- **Design system baru** — Tailwind CSS + DaisyUI 4.x + Alpine.js 3.x di semua halaman
-- **Landing page** baru dengan hero, fitur, trust/security section, use-case, dan CTA Contact Sales
-- **Login page** dengan password toggle dan loading state
-- **Terms page** dengan TOC, anchor navigation, dan typography yang nyaman dibaca
-- **User dashboard** — panel operasional personal dengan KPI, device table, activity, quick actions
-- **Admin dashboard** — control center global dengan system health, audit feed, dan admin actions
-- **User management** — tabel user dengan role/status badge dan confirm modal
-- **Partial system modular** — ~20 partial reusable (core, nav, landing, dashboard-user, dashboard-admin, terms)
-- Sidebar user dan admin dipisahkan secara eksplisit
-- Seluruh halaman responsive desktop (1280px) dan mobile (375px)
+### 💬 Menu Messages Lengkap (Kirim Manual, Blast & Status Realtime)
+- **New Message & Blast dari Web** (`/users/messages`) — Kirim pesan ke 1 nomor atau banyak tujuan sekaligus (maksimal 200 penerima teks atau 50 penerima dengan lampiran media).
+- **Pilih Kontak / Grup & Normalisasi Otomatis** — Ambil penerima dari kontak/grup tersinkron per device (kontak yang sudah dipilih ditampilkan paling atas dengan penanda `Dipilih`) maupun input manual (`08...`, `+62...`, `@s.whatsapp.net`, `@lid`, `@g.us`) dengan deduplikasi otomatis.
+- **Personalisasi `{nama}`** — Sapaan dinamis menggunakan nama kontak tersimpan, disertai opsi sapaan cadangan (`nameFallback`).
+- **Jeda Blast Opsional** — Pilihan interval jeda antar pesan (`0`, `3`, `5`, atau `10` detik + jitter) langsung di queue worker.
+- **Media Sesuai Izin Device** — Lampiran media pada compose web mengikuti pengaturan admin pada masing-masing device (`allowMedia`, `maxFileSize`, `allowedMimeTypes`).
+- **Monitoring & Kontrol Antrean** — Ringkasan KPI (`Total`, `Sent`, `Pending`, `Failed`), pencarian `q`, modal detail pesan, tombol **Retry** (`failed`) & **Batal** (`pending`), serta pembaruan status **realtime via Socket.IO** (`outgoing-message-status`).
 
-### 🔗 Missing Routes — Semua Menu Aktif
-- `/users/devices` — My Devices: daftar device personal + connect/disconnect/delete
-- `/users/messages` — Messages: riwayat pesan keluar + filter status + pagination
+### 👥 Kontak Terisolasi Per Device & Auto-Sync
+- **Isolasi Kontak Per Device** (`/users/contacts`) — Setiap device memiliki daftar kontak tersendiri (`accountId`), disortir alfabetis sesuai nama, dan dideduplikasi antara format `@lid` dan `@s.whatsapp.net`.
+- **Filter Multi-Device Lebih Jelas** — Pengguna dengan lebih dari 1 device diminta memilih device terlebih dahulu sebelum daftar kontak ditampilkan; pemetaan manual dihapus karena resolusi kontak berjalan otomatis.
+
+### 🛡️ Upload Validation & Security Hardening Lanjutan
+- **Perbaikan Deteksi Magic-Bytes `file-type` (ESM)** — Menggunakan `import('file-type')` secara asinkron dengan pemetaan akurat untuk `.docx`/`.xlsx`/`.pptx`, `.doc`/`.xls`/`.ppt`, container Ogg (`audio/ogg`, `audio/oga`), dan file teks aman sambil memblokir MIME berbahaya (`text/html`, `image/svg+xml`, skrip).
+- **Hardening Tambahan & Unit Test** — Validasi URL SSRF/DNS/IPv6, proteksi open redirect, sanitasi SQL `LIKE`, serta cakupan unit test Node (`tests/security.test.js`, `tests/contacts.test.js`, `tests/messages.test.js`).
+
+---
+
+## 🧭 Menu Dashboard (v4.0.0+)
+
+- `/users/dashboard` — Panel operasional user (KPI, daftar device, aktivitas terbaru)
+- `/users/devices` — My Devices: daftar device personal + QR connect/disconnect/delete
+- `/users/messages` — Messages: kirim manual/blast, KPI, filter/search, detail, Retry/Batal, status realtime
+- `/users/contacts` — Contacts: daftar kontak & grup tersinkron otomatis per device
 - `/users/activity` — Activity: feed chronological pesan masuk & keluar
 - `/users/profile` — Profile: edit nama, email, dan ganti password
-- `/admin/devices` — All Devices: monitoring device semua user + filter + toggle media
+- `/panduan` — Panduan penggunaan aplikasi
+- `/admin/dashboard` — Control center admin
+- `/admin/devices` — All Devices: monitoring semua device user + kontrol media & MIME
+- `/admin/users` — Manajemen user, role/status, dan batas sesi
 - `/admin/logs` — System Logs: log aktivitas global + filter tipe & status
-- `/admin/settings` — Platform Settings: konfigurasi sistem via UI, grouped per kategori
+- `/admin/settings` — Platform Settings: konfigurasi sistem via UI
 
 ---
 
-## 🔐 Fitur Keamanan (Dipertahankan dari v3.9)
+## 🔐 Fitur Keamanan Utama
 
 - **Constant-Time API Key Comparison** — anti timing attack
-- **Anti-Enumeration** — semua auth failure selalu `401` generik
-- **SSRF Protection** — DNS re-validation + private IP blocking
-- **HTTPS-Only Webhook** + HMAC Signature
-- **Axios Hardening** — timeout, ukuran response/request, redirect off
-- **File Ownership Validation** — user hanya bisa akses file miliknya
-- **Rate Limiting** — endpoint sensitif dibatasi 20 req/15 menit
-- **Auto Cleanup Temp Files** — setiap 6 jam + saat startup
-- **CSRF Protection** — semua form POST menggunakan hidden CSRF token
-- **Input Sanitization** — mencegah stored XSS
+- **Anti-Enumeration** — kegagalan autentikasi API mengembalikan HTTP `401` generik
+- **SSRF Protection** — DNS re-validation + private/IMDS IP blocking
+- **HTTPS-Only Webhook** + HMAC Signature (`X-WA-Signature`)
+- **Axios Hardening** — timeout, batas ukuran response/request, redirect off
+- **File Ownership Validation** — user hanya bisa mengakses file miliknya
+- **Rate Limiting** — pembatasan request endpoint sensitif & auth
+- **Auto Cleanup Temp Files** — pembersihan berkala & saat startup
+- **CSRF Protection & Sanitasi** — seluruh form POST memakai CSRF token serta validasi/sanitasi input
 
 ---
 
@@ -55,16 +64,21 @@ views/
 ├── landing-page.ejs
 ├── login.ejs
 ├── terms.ejs
+├── terms-onboarding.ejs
+├── panduan.ejs
 ├── dashboard.ejs          ← user dashboard
 ├── admin-dashboard.ejs    ← admin control center
 ├── user-management.ejs
 ├── user-devices.ejs
+├── user-devices-new.ejs
 ├── user-messages.ejs
+├── user-contacts.ejs
 ├── user-activity.ejs
 ├── user-profile.ejs
 ├── admin-devices.ejs
 ├── admin-logs.ejs
 ├── admin-settings.ejs
+├── error.ejs
 └── partials/
     ├── core/          → head, scripts, flash-alert, page-header, empty-state, confirm-modal
     ├── nav/           → topbar-public, topbar-app, sidebar-user, sidebar-admin
@@ -94,15 +108,15 @@ Aplikasi ini menggunakan WhatsApp Web automation (Baileys). Penggunaan untuk spa
 | JS Interactivity | Alpine.js 3.x (CDN) |
 | Icons | Lucide Icons (CDN) |
 | Font | Inter (Google Fonts) |
-| WhatsApp | Baileys (@whiskeysockets) |
+| WhatsApp | Baileys (`baileys`) |
 | Database | PostgreSQL + Sequelize |
-| Auth | Passport.js (Google OAuth) |
+| Auth | Passport.js (Google OAuth & Local) |
 | Realtime | Socket.IO 4.7 |
 | Security | Helmet, CSRF, Rate Limit, bcryptjs |
 
 ---
 
-## 🚀 Instalasi
+## 🚀 Instalasi & Uji
 
 ```bash
 # 1. Clone
@@ -114,14 +128,18 @@ npm install
 
 # 3. Setup environment
 cp .env.example .env
-# Edit .env sesuai konfigurasi Anda
+# Edit .env sesuai konfigurasi PostgreSQL, BASE_URL, dan kunci rahasia Anda
 
-# 4. Run
+# 4. Jalankan migrasi database (jika diperlukan)
+npx sequelize-cli db:migrate
+
+# 5. Jalankan aplikasi atau unit test
 npm start
+NODE_ENV=test node --test tests/*.test.js
 ```
 
 ---
 
 ## ✅ Status
 
-**v4.0.0** — Production Ready — UI/UX Refactor + Full Dashboard
+**v4.1.0** — Production Ready — Web Messaging, Blast Realtime, Kontak Per-Device & Upload Hardening

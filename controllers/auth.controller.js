@@ -1,16 +1,21 @@
 const { User } = require('../models');
+const { disconnectUserSockets } = require('../services/socket.service');
 
 // Halaman login
 const getLoginPage = (req, res) => {
-    const error = req.flash('error_msg');
-    res.render('login', { error });
+    const errorMessages = [...(res.locals.error || []), ...(res.locals.error_msg || [])];
+    res.render('login', { error: errorMessages });
 };
 
 // Logout
 const logout = (req, res, next) => {
+    const userId = req.user?.id;
     req.logout((err) => {
         if (err) return next(err);
-        req.session.destroy(() => {
+        if (userId) disconnectUserSockets(userId);
+        req.session.destroy((destroyErr) => {
+            res.clearCookie('connect.sid');
+            if (destroyErr) return next(destroyErr);
             res.redirect('/auth/login');
         });
     });
@@ -34,7 +39,11 @@ const getOnboardingTermsPage = (req, res) => {
 const acceptTerms = async (req, res) => {
     try {
         await User.update({ hasAcceptedTerms: true }, { where: { id: req.user.id } });
-        req.session.save(() => {
+        req.session.save((saveErr) => {
+            if (saveErr) {
+                req.flash('error_msg', 'Terjadi kesalahan sesi. Silakan coba lagi.');
+                return res.redirect('/auth/terms/onboarding');
+            }
             req.flash('success_msg', 'Selamat datang di WA-Bot!');
             res.redirect('/dashboard');
         });

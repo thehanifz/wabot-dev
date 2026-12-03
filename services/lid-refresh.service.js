@@ -36,30 +36,67 @@ const CONNECT_COOLDOWN_MS = 10 * 60 * 1000; // maks. 1x/10 menit per akun (otoma
 
 const runningAccounts = new Set(); // accountId yang job-nya sedang jalan
 const lastAutoRunAt = new Map(); // accountId -> timestamp ms
+const lastAppStateSyncAt = new Map(); // accountId -> timestamp ms
+const failedLidCooldown = new Map(); // `${userId}:${jid}` -> timestamp ms
+const FAILED_LID_TTL_MS = 6 * 60 * 60 * 1000; // lewati LID yang gagal 6 jam agar sisa LID lain terproses
+
+// Sinkronkan App State kontak ('critical_unblock_low') bila user belum punya
+// kontak bernama dari buku alamat atau nomor HP sama sekali (mis. sesi lama
+// yang terhubung sebelum syncFullHistory diaktifkan).
+const ensureInitialContactSync = async ({ userId, accountId, sock, force = false } = {}) => {
+  if (!userId || !accountId || !sock || !sock.ws?.isOpen || typeof sock.resyncAppState !== 'function') {
+    return false;
+  }
+  const key = String(accountId);
+  const now = Date.now();
+  if (!force && now - (lastAppStateSyncAt.get(key) || 0) < CONNECT_COOLDOWN_MS) {
+    return false;
+  }
+  try {
+    const knownPhoneCount = await Contact.count({
+      where: { accountId, type: 'contact', phone: { [Op.not]: null } },
+    });
+    if (!force && knownPhoneCount > 0) {
+      return false;
+    }
+    lastAppStateSyncAt.set(key, now);
+    logger.info(`[kontak] Memicu resyncAppState(critical_unblock_low) untuk akun ${accountId} (userId=${userId}, knownPhones=${knownPhoneCount})...`);
+    try {
+      await sock.resyncAppState(['critical_unblock_low'], false);
+    } finally {
+      if (typeof sock.ev?.flush === 'function') {
+        sock.ev.flush();
+      }
+    }
+    return true;
+  } catch (err) {
+    logger.warn(`[kontak] resyncAppState akun ${accountId} gagal: ${err.message}`);
+    return false;
+  }
+};
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Digit saja dari JID/nomor — untuk membandingkan LID <-> nomor lintas format
-// (server bisa mengembalikan LID sebagai JID penuh atau digit mentah).
-const digitsOf = (value) => String(value || '').split('@')[0].replace(/\D/g, '');
+const digitsOf = (value) => String(value || '').split('@')[0].split(':')[0].replace(/\D/g, '');
 
-// Tanya onWhatsApp untuk nomor-nomor yang sudah dikenal; kembalikan
-// Map digit-LID -> nomor HP (hanya untuk LID target). Berhenti lebih awal
-// bila semua target sudah ketemu.
-const buildLidToPhoneMap = async (sock, userId, targetDigits, delayMs) => {
+const buildLidToPhoneMap = async (sock, accountId, targetDigits, delayMs) => {
   const lidToPhone = new Map();
   if (typeof sock.onWhatsApp !== 'function') {
     logger.warn('[lid-refresh] sock.onWhatsApp tidak tersedia — lewati reverse lookup.');
     return lidToPhone;
   }
   const known = await Contact.findAll({
-    where: { userId, type: 'contact', phone: { [Op.not]: null } },
+    where: { accountId, type: 'contact', phone: { [Op.not]: null } },
     attributes: ['phone'],
     order: [['lastSeenAt', 'DESC NULLS LAST']],
     limit: ONWHATSAPP_BATCH * MAX_BATCHES,
   });
   const phones = [...new Set(known.map((c) => String(c.phone)).filter(Boolean))];
   for (let i = 0; i < phones.length && lidToPhone.size < targetDigits.size; i += ONWHATSAPP_BATCH) {
+    if (!sock.ws || !sock.ws.isOpen) {
+      logger.warn('[lid-refresh] Socket terputus di tengah batch reverse lookup.');
+      break;
+    }
     const batch = phones.slice(i, i + ONWHATSAPP_BATCH).map((p) => `${p}@s.whatsapp.net`);
     let results = [];
     try {
@@ -81,63 +118,70 @@ const buildLidToPhoneMap = async (sock, userId, targetDigits, delayMs) => {
   return lidToPhone;
 };
 
-// Petakan LID tanpa nomor HP milik satu user.
-// Mengembalikan ringkasan { checked, mapped, named, failed, remaining }.
-// - checked: LID yang diproses pada jalan ini
-// - mapped: LID yang berhasil ketemu nomor HP-nya
-// - named: LID yang namanya diganti memakai nama buku alamat (subset mapped)
-// - failed: LID yang tidak ketemu nomor HP-nya di reverse lookup
-// - remaining: LID milik user yang masih tanpa nomor HP setelah jalan ini
+// Petakan LID tanpa nomor HP milik satu device.
 const refreshUnmappedLids = async ({ userId, accountId, sock, limit = DEFAULT_LIMIT, delayMs = DEFAULT_DELAY_MS } = {}) => {
   const summary = { checked: 0, mapped: 0, named: 0, failed: 0, remaining: 0, skippedNoSocket: false };
-  if (!userId) return summary;
+  if (!userId || !accountId) return summary;
   if (!sock || !sock.ws || !sock.ws.isOpen) {
     summary.skippedNoSocket = true;
     return summary;
   }
 
-  const targets = await Contact.findAll({
-    where: {
-      userId,
-      type: 'contact',
-      phone: { [Op.is]: null },
-      jid: { [Op.like]: '%@lid' },
-      source: { [Op.ne]: 'manual' },
-    },
-    order: [['lastSeenAt', 'DESC NULLS LAST']],
-    limit: Math.max(0, limit),
-  });
-  summary.checked = targets.length;
-  if (targets.length === 0) {
-    summary.remaining = await Contact.count({
-      where: { userId, type: 'contact', phone: { [Op.is]: null }, jid: { [Op.like]: '%@lid' } },
+  try {
+    const now = Date.now();
+    const allUnmapped = await Contact.findAll({
+      where: {
+        accountId,
+        type: 'contact',
+        phone: { [Op.is]: null },
+        jid: { [Op.like]: '%@lid' },
+      },
+      order: [['lastSeenAt', 'DESC NULLS LAST']],
+      limit: 500,
     });
-    return summary;
-  }
 
-  const targetDigits = new Set(targets.map((t) => digitsOf(t.jid)));
-  const lidToPhone = await buildLidToPhoneMap(sock, userId, targetDigits, delayMs);
+    const eligible = allUnmapped.filter((c) => {
+      const failedAt = failedLidCooldown.get(`${accountId}:${c.jid}`);
+      return !failedAt || (now - failedAt) >= FAILED_LID_TTL_MS;
+    });
+    const targets = eligible.slice(0, Math.max(0, limit));
+    summary.checked = targets.length;
 
-  for (const target of targets) {
-    const phone = lidToPhone.get(digitsOf(target.jid));
-    if (!phone) {
-      summary.failed += 1;
-      continue;
+    if (targets.length === 0) {
+      summary.remaining = await Contact.count({
+        where: { accountId, type: 'contact', phone: { [Op.is]: null }, jid: { [Op.like]: '%@lid' } },
+      });
+      return summary;
     }
-    try {
-      await upsertContact({ userId, jid: target.jid, phone, source: 'usync' });
-      summary.mapped += 1;
-      const bookName = await applyPhoneBookName(userId, target.jid, phone);
-      if (bookName) summary.named += 1;
-    } catch (err) {
-      summary.failed += 1;
-      logger.warn(`[lid-refresh] gagal memetakan ${target.jid} (akun ${accountId}): ${err.message}`);
-    }
-  }
 
-  summary.remaining = await Contact.count({
-    where: { userId, type: 'contact', phone: { [Op.is]: null }, jid: { [Op.like]: '%@lid' } },
-  });
+    const targetDigits = new Set(targets.map((t) => digitsOf(t.jid)));
+    const lidToPhone = await buildLidToPhoneMap(sock, accountId, targetDigits, delayMs);
+
+    for (const target of targets) {
+      const phone = lidToPhone.get(digitsOf(target.jid));
+      if (!phone) {
+        summary.failed += 1;
+        failedLidCooldown.set(`${accountId}:${target.jid}`, Date.now());
+        continue;
+      }
+      try {
+        await upsertContact({ userId, accountId, jid: target.jid, phone, source: 'usync' });
+        failedLidCooldown.delete(`${accountId}:${target.jid}`);
+        summary.mapped += 1;
+        const bookName = await applyPhoneBookName(accountId, target.jid, phone);
+        if (bookName) summary.named += 1;
+      } catch (err) {
+        summary.failed += 1;
+        logger.warn(`[lid-refresh] gagal memetakan ${target.jid} (akun ${accountId}): ${err.message}`);
+      }
+    }
+
+    summary.remaining = await Contact.count({
+      where: { accountId, type: 'contact', phone: { [Op.is]: null }, jid: { [Op.like]: '%@lid' } },
+    });
+  } catch (err) {
+    logger.warn(`[lid-refresh] error saat memproses akun ${accountId}: ${err.message}`);
+  }
   return summary;
 };
 
@@ -149,16 +193,22 @@ const scheduleLidRefreshAfterConnect = ({ userId, accountId, sock, delayMs = CON
   const now = Date.now();
   if (now - (lastAutoRunAt.get(key) || 0) < CONNECT_COOLDOWN_MS) return;
   if (runningAccounts.has(key)) return;
-  const timer = setTimeout(() => {
+  lastAutoRunAt.set(key, now);
+  const timer = setTimeout(async () => {
     if (runningAccounts.has(key)) return;
     runningAccounts.add(key);
-    lastAutoRunAt.set(key, Date.now());
-    refreshUnmappedLids({ userId, accountId, sock })
-      .then((s) => logger.info(`[lid-refresh] akun ${accountId}: dicek=${s.checked} terpetakan=${s.mapped} bernama=${s.named} gagal=${s.failed} sisa=${s.remaining}`))
-      .catch((err) => logger.warn(`[lid-refresh] akun ${accountId} gagal: ${err.message}`))
-      .finally(() => runningAccounts.delete(key));
+    try {
+      const synced = await ensureInitialContactSync({ userId, accountId, sock });
+      if (synced) await sleep(1500);
+      const s = await refreshUnmappedLids({ userId, accountId, sock });
+      logger.info(`[lid-refresh] akun ${accountId}: dicek=${s.checked} terpetakan=${s.mapped} bernama=${s.named} gagal=${s.failed} sisa=${s.remaining}`);
+    } catch (err) {
+      logger.warn(`[lid-refresh] akun ${accountId} gagal: ${err.message}`);
+    } finally {
+      runningAccounts.delete(key);
+    }
   }, delayMs);
   if (typeof timer.unref === 'function') timer.unref();
 };
 
-module.exports = { refreshUnmappedLids, scheduleLidRefreshAfterConnect, DEFAULT_LIMIT };
+module.exports = { refreshUnmappedLids, scheduleLidRefreshAfterConnect, ensureInitialContactSync, DEFAULT_LIMIT };

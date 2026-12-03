@@ -29,18 +29,30 @@ const getUserManagementPage = async (req, res) => {
     }
 };
 
+const { getSafeRedirectTarget } = require('../services/url-validator.service');
+
 const updateSessionLimit = async (req, res) => {
+    const redirectTarget = getSafeRedirectTarget(req.get('Referrer'), '/admin/users');
     try {
         const { userId } = req.params;
-        const { sessionLimit } = req.body;
-        const limit = parseInt(sessionLimit, 10);
-
-        if (isNaN(limit) || limit < 0) {
-            req.flash('error_msg', 'Batas sesi harus berupa angka positif.');
-            return res.redirect('/users/management');
+        if (!/^\d+$/.test(String(userId))) {
+            req.flash('error_msg', 'ID pengguna tidak valid.');
+            return res.redirect(redirectTarget);
         }
 
-        const userToUpdate = await User.findByPk(userId);
+        const rawLimit = String(req.body?.sessionLimit ?? '').trim();
+        if (!/^\d+$/.test(rawLimit)) {
+            req.flash('error_msg', 'Batas sesi harus berupa angka bulat non-negatif.');
+            return res.redirect(redirectTarget);
+        }
+
+        const limit = parseInt(rawLimit, 10);
+        if (limit < 0 || limit > 10000) {
+            req.flash('error_msg', 'Batas sesi harus antara 0 hingga 10.000.');
+            return res.redirect(redirectTarget);
+        }
+
+        const userToUpdate = await User.findByPk(parseInt(userId, 10));
         if (userToUpdate) {
             await userToUpdate.update({ sessionLimit: limit });
             req.flash('success_msg', `Batas sesi untuk ${userToUpdate.email} berhasil diubah.`);
@@ -51,7 +63,7 @@ const updateSessionLimit = async (req, res) => {
         logger.error('Error updating session limit:', error);
         req.flash('error_msg', 'Terjadi kesalahan saat memperbarui batas sesi.');
     }
-    res.redirect('/users/management');
+    res.redirect(redirectTarget);
 };
 
 

@@ -68,7 +68,7 @@ const getAdminDashboardPage = async (req, res) => {
 
         // ─── BUG-06: KPI vars ────────────────────────────────────────────
         const totalUsers = allUsers.length;
-        const totalSessions = accounts.filter(a => a.status === 'connected').length;
+        const totalSessions = await WhatsAppAccount.count({ where: { status: 'connected' } });
 
         const todayStart = new Date();
         todayStart.setHours(0, 0, 0, 0);
@@ -117,9 +117,14 @@ const getAdminDashboardPage = async (req, res) => {
 const deleteAccountAsAdmin = async (req, res) => {
     const { accountId } = req.params;
     try {
-        const account = await WhatsAppAccount.findOne({ where: { id: accountId } });
+        if (!/^\d+$/.test(String(accountId))) {
+            req.flash('error_msg', 'ID sesi tidak valid.');
+            return res.redirect(getSafeAdminRedirectTarget(req));
+        }
+        const parsedId = parseInt(accountId, 10);
+        const account = await WhatsAppAccount.findOne({ where: { id: parsedId } });
         if (account) {
-            await BaileysService.disconnect(parseInt(accountId));
+            await BaileysService.disconnect(parsedId);
             await account.destroy();
             req.flash('success_msg', 'Sesi berhasil dihapus oleh admin.');
         } else {
@@ -135,7 +140,11 @@ const deleteAccountAsAdmin = async (req, res) => {
 const toggleMedia = async (req, res) => {
     const { accountId } = req.params;
     try {
-        const account = await WhatsAppAccount.findByPk(accountId);
+        if (!/^\d+$/.test(String(accountId))) {
+            req.flash('error_msg', 'ID sesi tidak valid.');
+            return res.redirect(getSafeAdminRedirectTarget(req));
+        }
+        const account = await WhatsAppAccount.findByPk(parseInt(accountId, 10));
         if (account) {
             const newStatus = !account.allowMedia;
             await account.update({ allowMedia: newStatus });

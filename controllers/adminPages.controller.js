@@ -1,20 +1,22 @@
 'use strict';
-const { WhatsAppAccount, OutgoingMessage, Message, User, Setting } = require('../models');
-const { Op } = require('sequelize');
+const { WhatsAppAccount, OutgoingMessage, Message, User, Setting, sequelize } = require('../models');
 const logger = require('../config/logger');
+const { initSettings } = require('../services/setting.service');
 const PAGE_SIZE_DEVICES = 20;
 const PAGE_SIZE_LOGS = 50;
 
 // ─── GET /admin/devices ───────────────────────────────────────────────────────────────────────────
 exports.getDevices = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const filterStatus = req.query.status || '';
-    const filterUserId = req.query.userId || '';
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status : '';
+    const filterStatus = ['connected', 'disconnected', 'connecting', 'qr-code'].includes(rawStatus) ? rawStatus : '';
+    const rawUserId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+    const filterUserId = /^\d+$/.test(rawUserId) ? rawUserId : '';
 
     const where = {};
     if (filterStatus) where.status = filterStatus;
-    if (filterUserId) where.userId = filterUserId;
+    if (filterUserId) where.userId = parseInt(filterUserId, 10);
 
     const { count, rows: devices } = await WhatsAppAccount.findAndCountAll({
       where,
@@ -48,30 +50,36 @@ exports.getDevices = async (req, res, next) => {
 // ─── GET /admin/logs ─────────────────────────────────────────────────────────────────────────────
 exports.getLogs = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const filterType = req.query.type || '';
-    const filterStatus = req.query.status || '';
+    const requestedPage = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const page = Math.min(requestedPage, 50);
+    const filterType = ['outgoing', 'incoming'].includes(req.query.type) ? req.query.type : '';
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status : '';
+    const filterStatus = ['pending', 'sent', 'failed'].includes(rawStatus) ? rawStatus : '';
 
     const outgoingWhere = {};
     if (filterStatus) outgoingWhere.status = filterStatus;
+
+    const perTypeLimit = page * PAGE_SIZE_LOGS;
 
     const outgoing = filterType !== 'incoming' ? await OutgoingMessage.findAll({
       where: outgoingWhere,
       include: [{ model: WhatsAppAccount, attributes: ['name', 'sessionId'], include: [{ model: User, attributes: ['name', 'email'] }] }],
       order: [['createdAt', 'DESC']],
-      limit: PAGE_SIZE_LOGS
+      limit: perTypeLimit
     }) : [];
 
     const incoming = filterType !== 'outgoing' ? await Message.findAll({
       include: [{ model: WhatsAppAccount, attributes: ['name', 'sessionId'], include: [{ model: User, attributes: ['name', 'email'] }] }],
       order: [['createdAt', 'DESC']],
-      limit: PAGE_SIZE_LOGS
+      limit: perTypeLimit
     }) : [];
 
     const logs = [
       ...outgoing.map(m => ({ type: 'outgoing', data: m, createdAt: m.createdAt })),
       ...incoming.map(m => ({ type: 'incoming', data: m, createdAt: m.createdAt }))
-    ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, PAGE_SIZE_LOGS);
+    ]
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice((page - 1) * PAGE_SIZE_LOGS, page * PAGE_SIZE_LOGS);
 
     res.render('admin-logs', {
       title: 'System Logs',
@@ -117,32 +125,47 @@ exports.getSettings = async (req, res, next) => {
 // ─── POST /admin/settings ────────────────────────────────────────────────────────────────────────
 exports.updateSettings = async (req, res, next) => {
   try {
-    const updates = req.body;
-    const skipKeys = ['_csrf', '_method'];
+    const updates = req.body && typeof req.body === 'object' ? req.body : {};
+    const existingSettings = await Setting.findAll();
+    const settingByKey = new Map(existingSettings.map(s => [s.key, s]));
 
-    // BUG-07: Handle boolean __off keys terlebih dahulu
-    // Pass 1: upsert semua key normal (skip _csrf, _method, dan __off)
-    for (const [key, value] of Object.entries(updates)) {
-      if (skipKeys.includes(key)) continue;
-      if (key.endsWith('__off')) continue;
-      await Setting.upsert({ key, value: String(value) });
-    }
+    await sequelize.transaction(async (t) => {
+      for (const [key, settingRow] of settingByKey.entries()) {
+        if (settingRow.type === 'boolean') {
+          if (key in updates) {
+            const val = String(updates[key]) === 'true' || String(updates[key]) === 'on';
+            await settingRow.update({ value: val ? 'true' : 'false' }, { transaction: t });
+          } else if (`${key}__off` in updates) {
+            await settingRow.update({ value: 'false' }, { transaction: t });
+          }
+          continue;
+        }
 
-    // Pass 2: handle boolean yang tidak dicentang (ambil dari __off keys)
-    for (const [key] of Object.entries(updates)) {
-      if (!key.endsWith('__off')) continue;
-      const realKey = key.replace('__off', '');
-      // Hanya upsert false jika checkbox-nya tidak hadir di body
-      if (!(realKey in updates)) {
-        await Setting.upsert({ key: realKey, value: 'false' });
+        if (!(key in updates)) continue;
+        const raw = updates[key];
+        if (typeof raw === 'object' && raw !== null) continue;
+
+        if (settingRow.type === 'number') {
+          const strVal = String(raw).trim();
+          if (!/^-?\d+(\.\d+)?$/.test(strVal)) {
+            throw new Error(`Nilai setting "${key}" harus berupa angka.`);
+          }
+          await settingRow.update({ value: strVal }, { transaction: t });
+        } else if (settingRow.type === 'json') {
+          JSON.parse(String(raw));
+          await settingRow.update({ value: String(raw) }, { transaction: t });
+        } else {
+          await settingRow.update({ value: String(raw) }, { transaction: t });
+        }
       }
-    }
+    });
 
+    await initSettings();
     req.flash('success_msg', 'Pengaturan berhasil disimpan.');
     res.redirect('/admin/settings');
   } catch (err) {
     logger.error('[adminPages.updateSettings]', err);
-    req.flash('error_msg', 'Terjadi kesalahan saat menyimpan pengaturan.');
+    req.flash('error_msg', err.message || 'Terjadi kesalahan saat menyimpan pengaturan.');
     res.redirect('/admin/settings');
   }
 };

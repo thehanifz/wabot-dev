@@ -24,20 +24,52 @@ const connectionsInProgress = new Set();
 const SESSIONS_DIR = path.join(__dirname, '..', 'whatsapp-sessions');
 
 const reconnectionAttempts = new Map();
+const connectionGenerations = new Map();
+
+// Suppress raw Signal SessionEntry console dumps from libsignal (prevents privKey/rootKey log leakage)
+const origConsoleInfo = console.info;
+const origConsoleWarn = console.warn;
+console.info = (...args) => {
+    if (typeof args[0] === 'string' && (args[0].startsWith('Closing session:') || args[0].startsWith('Opening session:'))) {
+        return;
+    }
+    return origConsoleInfo.apply(console, args);
+};
+console.warn = (...args) => {
+    if (typeof args[0] === 'string' && (args[0].startsWith('Session already closed') || args[0].startsWith('Session already open'))) {
+        return;
+    }
+    return origConsoleWarn.apply(console, args);
+};
+
+// Cache WA Web version for 6 hours to avoid version churn & HTTP overhead on every reconnect
+let cachedWaVersion = null;
+let cachedWaVersionAt = 0;
+const WA_VERSION_CACHE_MS = 6 * 60 * 60 * 1000;
+
+const getCachedWaVersion = async () => {
+    const now = Date.now();
+    if (cachedWaVersion && (now - cachedWaVersionAt) < WA_VERSION_CACHE_MS) {
+        return cachedWaVersion;
+    }
+    let waVersion = await fetchLatestWaWebVersion();
+    if (!waVersion.isLatest || waVersion.error) {
+        logger.warn(`Gagal mengambil versi WA Web live, fallback ke fetchLatestBaileysVersion.`);
+        waVersion = await fetchLatestBaileysVersion();
+    }
+    cachedWaVersion = waVersion;
+    cachedWaVersionAt = now;
+    return waVersion;
+};
 
 // Pembatalan oleh pengguna (tombol Batal / Disconnect).
-// - cancelledAccounts: akun yang baru saja dibatalkan. Connect baru dari
-//   pengguna menghapusnya, tapi timer reconnect otomatis TIDAK boleh.
-// - cancelledSockets: socket yang sudah dibatalkan; event telat darinya diabaikan.
-// - reconnectTimers: handle setTimeout reconnect per akun, supaya bisa dibatalkan.
 const cancelledAccounts = new Set();
 const cancelledSockets = new WeakSet();
 const reconnectTimers = new Map();
 
-// Matikan socket Baileys secara paksa. logout() saja tidak cukup saat QR:
-// sering menggantung dan socket tetap hidup sehingga QR baru terus datang.
 const closeSocket = (sock) => {
     if (!sock) return;
+    try { if (sock.ev && typeof sock.ev.removeAllListeners === 'function') sock.ev.removeAllListeners(); } catch (e) { /* abaikan */ }
     try { if (typeof sock.end === 'function') sock.end(); } catch (e) { /* abaikan */ }
     try { if (sock.ws) sock.ws.close(); } catch (e) { /* abaikan */ }
 };
@@ -55,13 +87,17 @@ const scheduleReconnect = (accountId, delayMs) => {
     clearReconnectTimer(accountId);
     const timer = setTimeout(async () => {
         reconnectTimers.delete(accountId);
-        if (cancelledAccounts.has(accountId)) {
-            logger.info(`Reconnect akun ${accountId} dibatalkan (pengguna membatalkan koneksi).`);
-            return;
-        }
-        const acc = await WhatsAppAccount.findByPk(accountId);
-        if (acc) {
-            BaileysService.connect(accountId, true);
+        try {
+            if (cancelledAccounts.has(accountId)) {
+                logger.info(`Reconnect akun ${accountId} dibatalkan (pengguna membatalkan koneksi).`);
+                return;
+            }
+            const acc = await WhatsAppAccount.findByPk(accountId);
+            if (acc) {
+                await BaileysService.connect(accountId, true);
+            }
+        } catch (err) {
+            logger.error(`Gagal menjalankan reconnect terjadwal untuk akun ${accountId}:`, err);
         }
     }, delayMs);
     reconnectTimers.set(accountId, timer);
@@ -90,13 +126,32 @@ const resolveSessionDir = (accountId) => {
 class BaileysService {
     static async init() {
         try {
-            // Akun 'connecting'/'qr-code' saat boot sudah basi: socket lamanya
-            // mati saat restart, jadi reset ke 'disconnected' (QR ikut dihapus).
-            await WhatsAppAccount.update({ status: 'disconnected', qrCode: null }, { where: { status: ['connecting', 'qr-code'] } });
+            // Reset sesi QR basi ke 'disconnected'; namun jika 'connecting' sudah punya creds terautentikasi (me.id), pulihkan.
+            await WhatsAppAccount.update({ status: 'disconnected', qrCode: null }, { where: { status: 'qr-code' } });
 
-            const accountsToRestore = await WhatsAppAccount.findAll({ where: { status: 'connected' } });
-            logger.info(`Ditemukan ${accountsToRestore.length} akun yang sebelumnya terhubung untuk dipulihkan.`);
-            accountsToRestore.forEach(account => this.connect(account.id, true));
+            const connectingAccounts = await WhatsAppAccount.findAll({ where: { status: 'connecting' } });
+            const restoreIds = new Set();
+            for (const acc of connectingAccounts) {
+                let hasRegisteredCreds = false;
+                try {
+                    const credsPath = path.join(resolveSessionDir(acc.id), 'creds.json');
+                    if (fs.existsSync(credsPath)) {
+                        const creds = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
+                        hasRegisteredCreds = Boolean(creds?.me?.id);
+                    }
+                } catch (_) { /* abaikan */ }
+                if (hasRegisteredCreds) {
+                    restoreIds.add(acc.id);
+                } else {
+                    await acc.update({ status: 'disconnected', qrCode: null });
+                }
+            }
+
+            const connectedAccounts = await WhatsAppAccount.findAll({ where: { status: 'connected' } });
+            for (const acc of connectedAccounts) restoreIds.add(acc.id);
+
+            logger.info(`Ditemukan ${restoreIds.size} akun yang sebelumnya terhubung untuk dipulihkan.`);
+            restoreIds.forEach(id => this.connect(id, true));
 
         } catch (error) {
             logger.error('Gagal menginisialisasi layanan Baileys:', error);
@@ -130,8 +185,34 @@ class BaileysService {
         }
     }
 
+    static async clearStaleSession(accountId, replacementSocket = null, sessionMap = sessions) {
+        const normalizedAccountId = parseAccountId(accountId);
+        const existingSocket = sessionMap.get(normalizedAccountId);
+
+        if (existingSocket && existingSocket !== replacementSocket) {
+            cancelledSockets.add(existingSocket);
+            if (typeof existingSocket.logout === 'function') {
+                try {
+                    await Promise.race([
+                        existingSocket.logout(),
+                        new Promise(resolve => setTimeout(resolve, 1000))
+                    ]);
+                } catch (_) { /* abaikan error logout socket basi */ }
+            }
+            closeSocket(existingSocket);
+        }
+
+        if (replacementSocket) {
+            sessionMap.set(normalizedAccountId, replacementSocket);
+        } else {
+            sessionMap.delete(normalizedAccountId);
+        }
+    }
+
     static async createSocket(normalizedAccountId, isRestore = false) {
         const sessionDir = resolveSessionDir(normalizedAccountId);
+        const generation = (connectionGenerations.get(normalizedAccountId) || 0) + 1;
+        connectionGenerations.set(normalizedAccountId, generation);
 
         // Keep existing credentials; a fresh socket should not invalidate a live session.
         if (!fs.existsSync(sessionDir)) {
@@ -140,13 +221,7 @@ class BaileysService {
 
         const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 
-        // fetchLatestBaileysVersion() bisa mengembalikan versi basi walau klaim isLatest: true,
-        // dan WhatsApp menolak versi basi itu dengan 405. Pakai versi live dari web.whatsapp.com.
-        let waVersion = await fetchLatestWaWebVersion();
-        if (!waVersion.isLatest || waVersion.error) {
-            logger.warn(`Gagal mengambil versi WA Web live, fallback ke fetchLatestBaileysVersion.`);
-            waVersion = await fetchLatestBaileysVersion();
-        }
+        const waVersion = await getCachedWaVersion();
         const { version, isLatest } = waVersion;
         logger.info(`Menggunakan Baileys versi: ${version.join('.')}, Terbaru: ${isLatest}`);
 
@@ -155,88 +230,112 @@ class BaileysService {
             auth: state,
             printQRInTerminal: false,
             browser: Browsers.windows('Chrome'),
+            shouldSyncHistoryMessage: () => true,
             logger: pino({ level: 'silent' }),
+            getMessage: async (key) => {
+                try {
+                    if (!key?.id) return undefined;
+                    const found = await Message.findOne({
+                        where: { messageId: key.id, accountId: normalizedAccountId },
+                        attributes: ['content'],
+                    });
+                    return found?.content ? { conversation: found.content } : undefined;
+                } catch (_) {
+                    return undefined;
+                }
+            },
         });
 
-        sessions.set(normalizedAccountId, sock);
+        await this.clearStaleSession(normalizedAccountId, sock, sessions);
 
         // Batal ditekan saat socket masih disiapkan (sebelum sessions.set):
         // jangan biarkan socket baru ini hidup — matikan dan bersihkan.
-        if (cancelledAccounts.has(normalizedAccountId)) {
+        if (cancelledAccounts.has(normalizedAccountId) || connectionGenerations.get(normalizedAccountId) !== generation) {
             closeSocket(sock);
-            sessions.delete(normalizedAccountId);
-            if (fs.existsSync(sessionDir)) {
+            if (sessions.get(normalizedAccountId) === sock) {
+                sessions.delete(normalizedAccountId);
+            }
+            if (cancelledAccounts.has(normalizedAccountId) && fs.existsSync(sessionDir)) {
                 fs.rmSync(sessionDir, { recursive: true, force: true });
             }
             logger.info(`Socket akun ${normalizedAccountId} langsung dimatikan (dibatalkan saat disiapkan).`);
             return;
         }
 
-        sock.ev.on('creds.update', saveCreds);
+        sock.ev.on('creds.update', async () => {
+            try {
+                await saveCreds();
+            } catch (err) {
+                logger.error(`Gagal menyimpan kredensial akun ${normalizedAccountId}:`, err);
+            }
+        });
 
         sock.ev.on('connection.update', async (update) => {
-            // Abaikan semua event telat dari socket/akun yang sudah dibatalkan
-            // pengguna — tanpa ini, QR baru yang datang telat menghidupkan
-            // lagi status 'qr-code' setelah Batal ditekan.
-            if (cancelledSockets.has(sock) || cancelledAccounts.has(normalizedAccountId)) {
-                return;
-            }
-
-            const { connection, lastDisconnect } = update;
-
-            if (connection === 'close' && sessions.get(normalizedAccountId) === sock) {
-                sessions.delete(normalizedAccountId);
-            }
-
-            await handleConnectionUpdate(update, sock, normalizedAccountId, sessionDir, emitToUser);
-
-            if (connection === 'close') {
-                const statusCode = lastDisconnect?.error?.output?.statusCode;
-
-                if (statusCode === 515) {
-                    logger.warn(`Terjadi Stream Error (515) untuk akun ${normalizedAccountId}. Mencoba menyambung kembali secara otomatis...`);
-                    scheduleReconnect(normalizedAccountId, 5000);
+            try {
+                if (cancelledSockets.has(sock) || cancelledAccounts.has(normalizedAccountId)) {
                     return;
                 }
 
-                const isPermanentDisconnection =
-                    statusCode === DisconnectReason.loggedOut ||
-                    statusCode === DisconnectReason.connectionReplaced;
+                const { connection, lastDisconnect } = update;
 
-                if (isPermanentDisconnection) {
-                    logger.error(`Koneksi untuk akun ${normalizedAccountId} ditutup permanen. Sesi akan dihapus.`);
-                    await BaileysService.disconnect(normalizedAccountId);
-                } else {
-                    if (isRestore) {
-                        let attemptCount = reconnectionAttempts.get(normalizedAccountId) || 0;
-                        attemptCount++;
-                        reconnectionAttempts.set(normalizedAccountId, attemptCount);
+                if (connection === 'close' && sessions.get(normalizedAccountId) === sock) {
+                    sessions.delete(normalizedAccountId);
+                    closeSocket(sock);
+                }
 
-                        const baseDelay = 5000;
-                        const maxDelay = 300000;
-                        const delay = Math.min(baseDelay * Math.pow(2, attemptCount - 1), maxDelay);
+                await handleConnectionUpdate(update, sock, normalizedAccountId, sessionDir, emitToUser);
 
-                        logger.info(`Mencoba menyambungkan ulang akun ${normalizedAccountId} dalam ${delay/1000} detik... (usaha ke-${attemptCount})`);
+                if (connection === 'close') {
+                    const statusCode = lastDisconnect?.error?.output?.statusCode;
+                    const reasonMsg = lastDisconnect?.error?.message || 'unknown';
 
-                        scheduleReconnect(normalizedAccountId, delay);
+                    if (statusCode === 515) {
+                        logger.warn(`Stream Error (515) akun ${normalizedAccountId}. Reconnect otomatis...`);
+                        scheduleReconnect(normalizedAccountId, 5000);
+                        return;
+                    }
+
+                    const isPermanentDisconnection =
+                        statusCode === DisconnectReason.loggedOut ||
+                        statusCode === DisconnectReason.connectionReplaced;
+
+                    if (isPermanentDisconnection) {
+                        // connection.handler.js sudah membersihkan sessionDir, DB, dan emit status-change.
+                        // Jangan panggil sock.logout() pada connectionReplaced karena dapat membatalkan sesi baru.
+                        reconnectionAttempts.delete(normalizedAccountId);
+                        clearReconnectTimer(normalizedAccountId);
+                        logger.error(`Koneksi akun ${normalizedAccountId} ditutup permanen (statusCode=${statusCode}, reason=${reasonMsg}).`);
                     } else {
-                        logger.warn(`Koneksi untuk sesi baru ${normalizedAccountId} gagal. Menunggu tindakan pengguna.`);
-                        const failedAccount = await WhatsAppAccount.findByPk(normalizedAccountId);
-                        if (failedAccount) {
-                            await failedAccount.update({ status: 'disconnected', qrCode: null });
-                            emitToUser(failedAccount.userId, 'status-change', { accountId: normalizedAccountId, status: 'disconnected' });
+                        if (isRestore) {
+                            let attemptCount = reconnectionAttempts.get(normalizedAccountId) || 0;
+                            attemptCount++;
+                            reconnectionAttempts.set(normalizedAccountId, attemptCount);
+
+                            const baseDelay = 5000;
+                            const maxDelay = 300000;
+                            const delay = Math.min(baseDelay * Math.pow(2, attemptCount - 1), maxDelay);
+
+                            logger.info(`Reconnect akun ${normalizedAccountId} dalam ${delay / 1000}s (statusCode=${statusCode ?? 'none'}, reason=${reasonMsg}, usaha ke-${attemptCount})`);
+                            scheduleReconnect(normalizedAccountId, delay);
+                        } else {
+                            logger.warn(`Koneksi sesi baru ${normalizedAccountId} gagal (statusCode=${statusCode ?? 'none'}, reason=${reasonMsg}).`);
+                            const failedAccount = await WhatsAppAccount.findByPk(normalizedAccountId);
+                            if (failedAccount) {
+                                await failedAccount.update({ status: 'disconnected', qrCode: null });
+                                emitToUser(failedAccount.userId, 'status-change', { accountId: normalizedAccountId, status: 'disconnected' });
+                            }
                         }
                     }
+                } else if (connection === 'open') {
+                    reconnectionAttempts.delete(normalizedAccountId);
+                    const account = await WhatsAppAccount.findByPk(normalizedAccountId);
+                    if (account) {
+                        isRestore = true;
+                        scheduleLidRefreshAfterConnect({ userId: account.userId, accountId: normalizedAccountId, sock });
+                    }
                 }
-            } else if (connection === 'open') {
-                reconnectionAttempts.delete(normalizedAccountId);
-                const account = await WhatsAppAccount.findByPk(normalizedAccountId);
-                if (account) {
-                    isRestore = true;
-                    // Standarisasi kontak: petakan LID tanpa nomor HP di latar
-                    // (sekali per koneksi, bounded) agar nama ikut buku alamat.
-                    scheduleLidRefreshAfterConnect({ userId: account.userId, accountId: normalizedAccountId, sock });
-                }
+            } catch (err) {
+                logger.error(`Error pada connection.update akun ${normalizedAccountId}:`, err);
             }
         });
 
@@ -273,6 +372,8 @@ class BaileysService {
     
     static async disconnect(accountId) {
         const normalizedAccountId = parseAccountId(accountId);
+        const disconnectGeneration = (connectionGenerations.get(normalizedAccountId) || 0) + 1;
+        connectionGenerations.set(normalizedAccountId, disconnectGeneration);
 
         // Tandai dibatalkan DULU (sebelum logout): event telat dan timer
         // reconnect tidak boleh menghidupkan lagi akun ini.
@@ -282,9 +383,7 @@ class BaileysService {
         const sock = sessions.get(normalizedAccountId);
         if (sock) {
             cancelledSockets.add(sock);
-            // Logout hanya bila sesi sudah terautentikasi (sock.user terisi).
-            // Saat QR/connecting belum ada sesi yang bisa di-logout — logout
-            // hanya menggantung dan menahan Batal sampai race 2 dtk habis.
+            sessions.delete(normalizedAccountId);
             if (sock.user) {
                 try {
                     await Promise.race([
@@ -295,12 +394,15 @@ class BaileysService {
                     logger.warn(`Terjadi error saat logout dari sesi ${normalizedAccountId}, mungkin sesi sudah tidak valid. Melanjutkan pembersihan...`);
                 }
             }
-            // logout() saat QR sering menggantung tanpa mematikan socket;
-            // tanpa tutup paksa, QR baru terus datang dan status kembali 'qr-code'.
             closeSocket(sock);
         }
-        sessions.delete(normalizedAccountId);
         reconnectionAttempts.delete(normalizedAccountId);
+
+        // Jika pengguna memulai connect() baru saat kita menunggu sock.logout(), jangan hapus sesi baru itu!
+        if (connectionGenerations.get(normalizedAccountId) !== disconnectGeneration || !cancelledAccounts.has(normalizedAccountId)) {
+            logger.info(`Disconnect akun ${normalizedAccountId} dibatalkan karena sesi baru sudah dimulai.`);
+            return false;
+        }
 
         const sessionDir = resolveSessionDir(normalizedAccountId);
         if (fs.existsSync(sessionDir)) {
@@ -312,8 +414,6 @@ class BaileysService {
         const account = await WhatsAppAccount.findByPk(normalizedAccountId);
         if (account) {
             emitToUser(account.userId, 'status-change', { accountId: normalizedAccountId, status: 'disconnected' });
-        } else {
-            emitSocketEvent('status-change', { accountId: normalizedAccountId, status: 'disconnected' });
         }
 
         logger.info(`Akun ${normalizedAccountId} berhasil diputuskan koneksinya dan sesi dibersihkan.`);
@@ -322,15 +422,16 @@ class BaileysService {
 
     static async sendMessage(accountId, to, text, media = null) {
         try {
-            const sock = sessions.get(accountId);
-            const account = await WhatsAppAccount.findByPk(accountId);
+            const normalizedAccountId = parseAccountId(accountId);
+            const sock = sessions.get(normalizedAccountId);
+            const account = await WhatsAppAccount.findByPk(normalizedAccountId);
 
-            if (!sock || account.status !== 'connected') {
-                throw new Error(`Akun ${accountId} tidak terhubung.`);
+            if (!sock || !account || account.status !== 'connected') {
+                throw new Error(`Akun ${normalizedAccountId} tidak terhubung.`);
             }
 
             if (!sock?.ws?.isOpen) {
-                throw new Error(`Koneksi untuk akun ${accountId} tidak aktif saat akan mengirim pesan.`);
+                throw new Error(`Koneksi untuk akun ${normalizedAccountId} tidak aktif saat akan mengirim pesan.`);
             }
 
             let messagePayload;
@@ -339,10 +440,7 @@ class BaileysService {
                 const caption = text || '';
 
                 if (media.url) {
-                    if (media.type === 'image') messagePayload = { image: { url: media.url }, caption };
-                    else if (media.type === 'document') messagePayload = { document: { url: media.url }, fileName: media.fileName || 'document', caption };
-                    else if (media.type === 'video') messagePayload = { video: { url: media.url }, caption };
-                    else throw new Error('Tipe media via URL tidak didukung.');
+                    throw new Error('Pengiriman media via URL dinonaktifkan. Gunakan upload multipart /api/send-media.');
                 }
                 else if (media.data) {
                     if (typeof media.data !== 'string' || !media.data.match(/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)?$/)) {
@@ -417,7 +515,7 @@ class BaileysService {
                     else throw new Error('Tipe media via Buffer tidak didukung.');
                 }
                 else {
-                    throw new Error('Objek media tidak valid. Harus memiliki "url", "data", atau "buffer".');
+                    throw new Error('Objek media tidak valid. Harus memiliki "data" atau "buffer".');
                 }
             }
             else if (text) {
@@ -428,17 +526,20 @@ class BaileysService {
             }
 
             const result = await sock.sendMessage(to, messagePayload);
+            const selfJid = sock.user?.id
+                ? `${sock.user.id.split(':')[0].split('@')[0]}@s.whatsapp.net`
+                : account.sessionId;
 
             const messageData = {
                 messageId: result.key.id,
                 direction: 'outgoing',
-                from: sock.user.id.split(':')[0] + '@s.whatsapp.net',
+                from: selfJid,
                 to: to,
                 content: text,
                 type: media ? media.type : 'text',
                 status: 'sent',
                 timestamp: new Date(),
-                accountId,
+                accountId: normalizedAccountId,
                 sessionId: account.sessionId,
                 groupId: null,
                 senderId: null,
@@ -447,11 +548,7 @@ class BaileysService {
             };
             const dbMessage = await Message.create(messageData);
 
-            if (account) {
-                emitToUser(account.userId, 'new-message', dbMessage.toJSON());
-            } else {
-                emitSocketEvent('new-message', dbMessage.toJSON());
-            }
+            emitToUser(account.userId, 'new-message', dbMessage.toJSON());
 
             return dbMessage;
         } catch (error) {
