@@ -5,7 +5,7 @@
 <ul class="menu p-4 w-64 min-h-full bg-base-100 border-r border-base-300/60 text-sm">
   <!-- Brand -->
   <li class="mb-4">
-    <a href="/" class="flex items-center gap-2 px-2 py-1 hover:bg-transparent">
+    <a href="/dashboard" class="flex items-center gap-2 px-2 py-1 hover:bg-transparent">
       <div class="bg-brand-600 rounded-lg p-1.5">
         <i data-lucide="message-circle" class="w-5 h-5 text-white"></i>
       </div>
@@ -40,6 +40,13 @@
     <a href="/users/messages" class="gap-3 rounded-xl <%= (typeof currentPath !== 'undefined' && currentPath === '/users/messages') ? 'active' : '' %>">
       <i data-lucide="message-square" class="w-4 h-4"></i>
       Messages
+    </a>
+  </li>
+
+  <li>
+    <a href="/users/agents" class="gap-3 rounded-xl <%= (typeof currentPath !== 'undefined' && (currentPath === '/users/agents' || currentPath.startsWith('/users/agents/'))) ? 'active' : '' %>">
+      <i data-lucide="bot" class="w-4 h-4"></i>
+      AI Agent
     </a>
   </li>
 

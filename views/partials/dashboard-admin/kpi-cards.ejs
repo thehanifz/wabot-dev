@@ -1,5 +1,5 @@
 <%# dashboard-admin/kpi-cards.ejs — KPI global untuk admin %>
-<%# Variabel: totalUsers, totalSessions, failedJobs, systemUptime %>
+<%# Variabel: totalUsers, totalDevices, totalSessions, pendingJobs, failedJobs, systemUptime %>
 <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
 
   <div class="card bg-base-100 border border-base-300/70 shadow-sm">
@@ -16,22 +16,26 @@
   <div class="card bg-base-100 border border-base-300/70 shadow-sm">
     <div class="card-body p-4">
       <div class="flex items-center justify-between mb-2">
-        <span class="text-xs font-medium text-base-content/50 uppercase tracking-wide">Total Devices</span>
+        <span class="text-xs font-medium text-base-content/50 uppercase tracking-wide">Devices Aktif</span>
         <div class="bg-success/10 rounded-lg p-1.5"><i data-lucide="smartphone" class="w-4 h-4 text-success"></i></div>
       </div>
-      <p class="text-2xl font-bold text-base-content"><%= typeof totalSessions !== 'undefined' ? totalSessions : '—' %></p>
-      <p class="text-xs text-base-content/40 mt-1">semua device aktif</p>
+      <p class="text-2xl font-bold text-base-content">
+        <%= typeof totalSessions !== 'undefined' ? totalSessions : '—' %><% if (typeof totalDevices !== 'undefined') { %> <span class="text-sm font-normal text-base-content/40">/ <%= totalDevices %></span><% } %>
+      </p>
+      <p class="text-xs text-base-content/40 mt-1">terhubung dari total device</p>
     </div>
   </div>
 
   <div class="card bg-base-100 border border-base-300/70 shadow-sm">
     <div class="card-body p-4">
       <div class="flex items-center justify-between mb-2">
-        <span class="text-xs font-medium text-base-content/50 uppercase tracking-wide">Failed Jobs</span>
+        <span class="text-xs font-medium text-base-content/50 uppercase tracking-wide">Antrean &amp; Gagal</span>
         <div class="bg-error/10 rounded-lg p-1.5"><i data-lucide="alert-triangle" class="w-4 h-4 text-error"></i></div>
       </div>
-      <p class="text-2xl font-bold text-base-content"><%= typeof failedJobs !== 'undefined' ? failedJobs : '—' %></p>
-      <p class="text-xs text-base-content/40 mt-1">job gagal hari ini</p>
+      <p class="text-2xl font-bold text-base-content">
+        <%= typeof failedJobs !== 'undefined' ? failedJobs : '—' %><% if (typeof pendingJobs !== 'undefined') { %> <span class="text-sm font-normal text-base-content/40">/ <%= pendingJobs %> antre</span><% } %>
+      </p>
+      <p class="text-xs text-base-content/40 mt-1">gagal hari ini</p>
     </div>
   </div>
 

@@ -37,3 +37,14 @@ test('clearStaleSession deletes the stale state when reconnect is not being crea
   assert.equal(sessionMap.has(6), false);
   assert.equal(staleSocket.loggedOut, true);
 });
+
+test('mapReceiptStatus maps Baileys ACK levels and prevents status downgrade', () => {
+  assert.equal(BaileysService.mapReceiptStatus(2, 'pending'), 'sent');
+  assert.equal(BaileysService.mapReceiptStatus(3, 'sent'), 'delivered');
+  assert.equal(BaileysService.mapReceiptStatus(4, 'delivered'), 'read');
+  assert.equal(BaileysService.mapReceiptStatus(5, 'delivered'), 'read');
+  assert.equal(BaileysService.mapReceiptStatus(3, 'read'), null);
+  assert.equal(BaileysService.mapReceiptStatus(2, 'delivered'), null);
+  assert.equal(BaileysService.mapReceiptStatus(4, 'read'), null);
+  assert.equal(BaileysService.mapReceiptStatus(1, 'sent'), null);
+});

@@ -43,6 +43,13 @@ router.post('/accounts/settings/:accountId', accountController.updateSettings);
 router.post('/accounts/connect/:accountId', accountController.connectAccount);
 router.post('/accounts/disconnect/:accountId', accountController.disconnectAccount);
 
+// ─── AI Agent Configuration & Workspace (v4.2.0) ─────────────────────────────
+router.get('/accounts/:accountId/agent', sensitiveReadLimiter, accountController.getAgentConfig);
+router.post('/accounts/:accountId/agent', accountController.updateAgentConfig);
+router.post('/accounts/:accountId/agent/knowledge', accountController.uploadKnowledge);
+router.delete('/accounts/:accountId/agent/knowledge/:filename', accountController.removeKnowledge);
+router.post('/accounts/:accountId/agent/sessions/reset-all', accountController.resetAllAgentSessions);
+
 router.get('/uploads/:filename', async (req, res) => {
     const { filename } = req.params;
     if (!/^\d+-[a-f0-9]{16}\.[a-z0-9]+$/i.test(filename)) {

@@ -23,7 +23,12 @@
           <% sessions.forEach(session => { %>
           <tr class="hover:bg-base-50">
             <td>
-              <div class="font-medium text-sm text-base-content"><%= session.name || session.sessionId %></div>
+              <div class="font-medium text-sm text-base-content flex items-center gap-1.5">
+                <span><%= session.name || session.sessionId %></span>
+                <% if (session.agentEnabled) { %>
+                <span class="badge badge-primary badge-xs">AI ON</span>
+                <% } %>
+              </div>
               <div class="text-xs text-base-content/40"><%= session.sessionId %></div>
             </td>
             <td>
@@ -63,6 +68,9 @@
               <!-- Hint QR -->
               <a id="dash-qr-hint-<%= session.id %>" href="/users/devices" class="btn btn-ghost btn-xs gap-1 <%= session.status === 'qr-code' ? '' : 'hidden' %>">
                 <i data-lucide="qr-code" class="w-3 h-3"></i> QR siap — scan di My Devices
+              </a>
+              <a href="/users/agents?device=<%= session.id %>" class="btn btn-ghost btn-xs gap-1 text-primary" title="Kelola AI Agent device ini">
+                <i data-lucide="bot" class="w-3 h-3"></i> AI
               </a>
             </td>
           </tr>

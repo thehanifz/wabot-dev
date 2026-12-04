@@ -2,6 +2,7 @@ const logger = require('../config/logger');
 
 let io = null;
 const userSockets = new Map();
+const adminSockets = new Set();
 
 const initSocket = (socketInstance) => {
     io = socketInstance;
@@ -28,11 +29,15 @@ const initSocket = (socketInstance) => {
 
         // Replay the persisted device status so a QR emitted before this socket connected is not lost.
         const { WhatsAppAccount, User } = require('../models');
-        User.findByPk(userId, { attributes: ['id'] }).then((foundUser) => {
+        User.findByPk(userId, { attributes: ['id', 'role'] }).then((foundUser) => {
             if (!foundUser) {
                 logger.warn(`[SOCKET] User ${userId} tidak ditemukan, memutus socket ${socket.id}`);
                 socket.disconnect(true);
                 return null;
+            }
+            if (foundUser.role === 'admin' && socket.connected) {
+                adminSockets.add(socket.id);
+                socket.isAdminSocket = true;
             }
             return WhatsAppAccount.findAll({
                 where: { userId },
@@ -53,6 +58,7 @@ const initSocket = (socketInstance) => {
 
         socket.on('disconnect', () => {
             logger.info(`[SOCKET] Socket ${socket.id} terputus (userId: ${socket.userId})`);
+            adminSockets.delete(socket.id);
             if (socket.userId) {
                 const userSocketSet = userSockets.get(String(socket.userId));
                 if (userSocketSet) {
@@ -123,4 +129,26 @@ const disconnectUserSockets = (userId) => {
     }
 };
 
-module.exports = { initSocket, getIo, emitSocketEvent, emitToUser, disconnectUserSockets };
+const emitToAdmins = (eventName, data) => {
+    try {
+        if (!io || adminSockets.size === 0) return;
+        for (const socketId of Array.from(adminSockets)) {
+            const socket = io.sockets.sockets.get(socketId);
+            if (socket && socket.connected) {
+                socket.emit(eventName, data);
+            } else {
+                adminSockets.delete(socketId);
+            }
+        }
+    } catch (error) {
+        logger.error(`Gagal emitToAdmins "${eventName}":`, error.message);
+    }
+};
+
+const getSocketStats = () => ({
+    initialized: Boolean(io),
+    connectedClients: io ? io.sockets.sockets.size : 0,
+    activeUsers: userSockets.size,
+});
+
+module.exports = { initSocket, getIo, emitSocketEvent, emitToUser, emitToAdmins, disconnectUserSockets, getSocketStats };

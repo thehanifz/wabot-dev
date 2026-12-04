@@ -9,8 +9,9 @@ const { authLimiter, loginPageLimiter } = require('../middleware/rateLimiter.mid
 // - Halaman statis & redirect OAuth: loginPageLimiter (longgar, 120/15min)
 // - Callback OAuth sensitif: authLimiter (ketat, 10/15min)
 
-// Login Page (Google OAuth only)
+// Login Page
 router.get('/login', loginPageLimiter, ensureGuest, authController.getLoginPage);
+router.post('/login', authLimiter, ensureGuest, authController.loginWithPassword);
 
 // Logout
 router.post('/logout', ensureAuthenticated, authController.logout);

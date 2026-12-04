@@ -55,7 +55,10 @@
       confirm() {
         if (this.formId) {
           const form = document.getElementById(this.formId);
-          if (form) form.submit();
+          if (form) {
+            if (typeof form.requestSubmit === 'function') form.requestSubmit();
+            else form.submit();
+          }
         } else if (typeof this.onConfirm === 'function') {
           this.onConfirm();
         }

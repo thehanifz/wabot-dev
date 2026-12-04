@@ -8,10 +8,13 @@ const { sendWebhook } = require('../webhook.service');
 const { emitToUser } = require('../socket.service');
 const { upsertContact } = require('../contact.service');
 
+const getBaileysService = () => require('../baileys.service');
+const getAgentService = () => require('../agent.service');
+
 const messageQueue = [];
 let isProcessingQueue = false;
 
-const processSingleMessage = async (messageData, accountId, emitSocketEvent) => {
+const processSingleMessage = async (messageData, accountId, emitSocketEvent, routingPlan = null, aiFallbackContext = null) => {
     try {
         const [dbMessage, created] = await Message.findOrCreate({
             where: {
@@ -30,7 +33,8 @@ const processSingleMessage = async (messageData, accountId, emitSocketEvent) => 
 
         emitToUser(account.userId, 'new-message', dbMessage.toJSON());
 
-        if (created || !dbMessage.webhookSent) {
+        const shouldSendWebhook = !routingPlan || routingPlan.sendWebhook !== false;
+        if (shouldSendWebhook && (created || !dbMessage.webhookSent)) {
             logger.info(`Mengirim webhook untuk pesan: ID=${dbMessage.messageId}, SessionId=${dbMessage.sessionId}, Dari=${dbMessage.from}, Jenis=${dbMessage.type}`);
             const webhookSent = await sendWebhook('message.incoming', dbMessage.toJSON());
 
@@ -41,6 +45,12 @@ const processSingleMessage = async (messageData, accountId, emitSocketEvent) => 
                 } catch (updateError) {
                     logger.error(`[processSingleMessage] GAGAL update webhookSent: ${updateError.message}`, updateError);
                 }
+            } else if (routingPlan?.fallbackAiOnWebhookFail && aiFallbackContext) {
+                logger.info(`[Routing] Webhook gagal/kosong pada account=${account.id}, fallback ke AI Agent untuk ${aiFallbackContext.remoteJid}.`);
+                await getAgentService().enqueueIncomingMessage({
+                    account,
+                    ...aiFallbackContext,
+                });
             }
         }
     } catch (error) {
@@ -64,10 +74,10 @@ const processMessageQueue = async (emitSocketEvent, accountId) => {
         });
 
         while (messageQueue.length > 0) {
-            const { messageData, accountId: itemAccountId } = messageQueue.shift();
+            const { messageData, accountId: itemAccountId, routingPlan, aiFallbackContext } = messageQueue.shift();
 
             try {
-                await processSingleMessage(messageData, itemAccountId, emitSocketEvent);
+                await processSingleMessage(messageData, itemAccountId, emitSocketEvent, routingPlan, aiFallbackContext);
             } catch (error) {
                 logger.error(`[QUEUE] ❌ Gagal memproses pesan: messageId=${messageData.messageId}, sessionId=${messageData.sessionId}`, error);
             }
@@ -251,7 +261,25 @@ const handleSingleUpsertMessage = async (msg, mType, sock, accountId, account, e
     if (!msg.message) return;
 
     const isGroupMessage = msg.key.remoteJid.includes('@g.us');
-    if (msg.key.fromMe) return;
+    if (msg.key.fromMe) {
+        if (mType === 'notify' && !msg.message.protocolMessage && !msg.message.reactionMessage) {
+            const msgId = msg.key.id;
+            const BaileysService = getBaileysService();
+            let sentByBot = BaileysService.isKnownOutgoingId(msgId);
+            if (!sentByBot && msgId) {
+                const dbSent = await Message.findOne({
+                    where: { accountId, messageId: msgId, direction: 'outgoing' },
+                    attributes: ['id'],
+                    raw: true,
+                });
+                sentByBot = Boolean(dbSent);
+            }
+            if (!sentByBot) {
+                await getAgentService().recordHumanTakeover({ account, remoteJid: msg.key.remoteJid });
+            }
+        }
+        return;
+    }
 
     const messageType = getMessageType(msg.message);
     if (!messageType) {
@@ -367,8 +395,44 @@ const handleSingleUpsertMessage = async (msg, mType, sock, accountId, account, e
         });
     }
 
-    messageQueue.push({ messageData, accountId, timestamp: Date.now() });
+    const hasMedia = mediaMessageTypes.includes(messageType);
+    const trimmedText = content && content.trim() ? content.trim() : '';
+    const aiContext = {
+        sock,
+        msg,
+        remoteJid: msg.key.remoteJid,
+        text: trimmedText,
+        isGroup: isGroupMessage,
+    };
+
+    let routingPlan = { sendWebhook: Boolean(account.webhookUrl), runAi: false, fallbackAiOnWebhookFail: false };
+    if (mType === 'notify') {
+        routingPlan = await getAgentService().evaluateIncomingRouting({
+            account,
+            sock,
+            msg,
+            remoteJid: msg.key.remoteJid,
+            text: trimmedText,
+            isGroup: isGroupMessage,
+            hasMedia,
+        });
+    }
+
+    messageQueue.push({
+        messageData,
+        accountId,
+        timestamp: Date.now(),
+        routingPlan,
+        aiFallbackContext: aiContext,
+    });
     processMessageQueue(emitSocketEvent, accountId);
+
+    if (routingPlan.runAi && trimmedText && !hasMedia) {
+        getAgentService().enqueueIncomingMessage({
+            account,
+            ...aiContext,
+        });
+    }
 };
 
 /**

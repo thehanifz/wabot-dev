@@ -184,3 +184,16 @@ test('validateUploadedMediaForAccount allows configured MIME types and blocks te
   assert.equal(htmlRes.ok, false);
   assert.equal(htmlRes.status, 400);
 });
+
+test('detectMimeFromMagicBytes detects markdown files safely and rejects embedded script', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const mdBuf = Buffer.from('# Panduan\n\nIni konten markdown.\n', 'utf8');
+  const xssMdBuf = Buffer.from('# Judul\n<script>alert(1)</script>\n', 'utf8');
+  const csWabotBuf = fs.readFileSync(path.resolve(__dirname, '../docs/cs-wabot.md'));
+
+  assert.equal(await detectMimeFromMagicBytes(mdBuf, 'text/markdown', 'faq.md'), 'text/markdown');
+  assert.equal(await detectMimeFromMagicBytes(mdBuf, 'application/octet-stream', 'faq.md'), 'text/markdown');
+  assert.equal(await detectMimeFromMagicBytes(csWabotBuf, 'text/markdown', 'cs-wabot.md'), 'text/markdown');
+  assert.equal(await detectMimeFromMagicBytes(xssMdBuf, 'text/markdown', 'evil.md'), null);
+});

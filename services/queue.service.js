@@ -9,13 +9,15 @@ const MAX_DELAY = 2000; // 2 detik
 let isJobRunning = false;
 const nextAllowedSendAt = new Map(); // accountId -> timestamp ms (untuk jeda opsional blast)
 
-const notifyOutgoingStatus = (userId, message) => {
+const notifyOutgoingStatus = (userId, message, waMessageId = null) => {
     if (!userId || !message) return;
     emitToUser(userId, 'outgoing-message-status', {
         id: message.id,
         accountId: message.accountId,
+        recipient: message.recipient,
         status: message.status,
         errorMessage: message.errorMessage || null,
+        waMessageId: waMessageId || null,
     });
 };
 
@@ -75,7 +77,7 @@ const processQueue = async () => {
                         customDelayMs = Math.min(Math.max(rawDelay, 500), 30000);
                     }
 
-                    await BaileysService.sendMessage(
+                    const sentDbMsg = await BaileysService.sendMessage(
                         accountId,
                         recipient,
                         payload.text,
@@ -83,7 +85,7 @@ const processQueue = async () => {
                     );
 
                     await messageToSend.update({ status: 'sent', errorMessage: null });
-                    notifyOutgoingStatus(userId, messageToSend);
+                    notifyOutgoingStatus(userId, messageToSend, sentDbMsg?.messageId || null);
                     if (customDelayMs > 0) {
                         const jitter = Math.floor(Math.random() * 1000);
                         nextAllowedSendAt.set(accountId, Date.now() + customDelayMs + jitter);
@@ -134,7 +136,27 @@ const startQueueWorker = () => {
     runWorker(); // Mulai siklus pertama
 };
 
+// Antrean serial per (accountId, remoteJid) khusus eksekusi AI Agent (FR-04)
+const agentSerialQueues = new Map();
+
+const enqueueAgentTurn = (serialKey, taskFn) => {
+    const key = String(serialKey);
+    const previous = agentSerialQueues.get(key) || Promise.resolve();
+    const next = previous
+        .catch(() => { })
+        .then(() => taskFn());
+
+    agentSerialQueues.set(key, next);
+    next.finally(() => {
+        if (agentSerialQueues.get(key) === next) {
+            agentSerialQueues.delete(key);
+        }
+    });
+    return next;
+};
+
 module.exports = {
     startQueueWorker,
+    enqueueAgentTurn,
 };
 

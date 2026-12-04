@@ -35,6 +35,53 @@
 <body class="bg-white">
   <%- include('partials/nav/topbar-public') %>
   <div class="max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 mb-6 border-b border-base-200">
+      <div>
+        <span class="text-xs font-semibold uppercase tracking-wider text-brand-600">Dokumentasi Resmi</span>
+        <p class="text-sm text-base-content/60 mt-0.5">Panduan lengkap penggunaan WA-Bot untuk Web Chat, AI Agent, dan integrasi API.</p>
+      </div>
+      <div class="shrink-0">
+        <% if (user) { %>
+        <a href="/dashboard" class="btn btn-sm btn-primary gap-1.5">
+          <i data-lucide="layout-dashboard" class="w-4 h-4"></i> Buka Dashboard
+        </a>
+        <% } else { %>
+        <a href="/auth/login" class="btn btn-sm btn-primary gap-1.5">
+          <i data-lucide="log-in" class="w-4 h-4"></i> Masuk ke Aplikasi
+        </a>
+        <% } %>
+      </div>
+    </div>
+
+    <% if (user) { %>
+    <div class="mb-6 rounded-xl border border-base-300 bg-base-100 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <% if (devices && devices.length > 0 && selectedDevice) { %>
+      <div class="text-sm text-base-content/80">
+        Contoh API menggunakan perangkat:
+        <span class="font-semibold text-base-content"><%= selectedDevice.name %></span>
+        (<code class="px-1.5 py-0.5 rounded bg-base-200 font-mono text-xs"><%= selectedDevice.sessionId %></code>)
+      </div>
+      <% if (devices.length > 1) { %>
+      <form method="GET" action="/panduan" class="flex items-center gap-2 shrink-0">
+        <label for="panduan-device-select" class="text-xs text-base-content/60">Ganti device:</label>
+        <select id="panduan-device-select" name="device" class="select select-bordered select-xs">
+          <% devices.forEach(d => { %>
+          <option value="<%= d.id %>" <%= String(d.id) === String(selectedDevice.id) ? 'selected' : '' %>>
+            <%= d.name %> (<%= d.sessionId %>)
+          </option>
+          <% }) %>
+        </select>
+        <button type="submit" class="btn btn-xs btn-primary">Terapkan</button>
+      </form>
+      <% } %>
+      <% } else { %>
+      <div class="text-sm text-base-content/75">
+        Anda belum memiliki perangkat. <a href="/users/devices/new" class="link link-primary font-medium">Tambah perangkat</a> untuk mengisi <code class="px-1 py-0.5 rounded bg-base-200 font-mono text-xs"><%= sessionPlaceholder %></code> otomatis.
+      </div>
+      <% } %>
+    </div>
+    <% } %>
+
     <details class="card bg-base-200/60 border border-base-300 p-5 mb-8" open>
       <summary class="font-semibold text-sm text-base-content cursor-pointer select-none">
         <i data-lucide="list" class="w-4 h-4 inline-block align-[-2px]"></i> Daftar Isi

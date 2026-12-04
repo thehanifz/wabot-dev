@@ -1,0 +1,1287 @@
+[
+  {
+    "id": "TC001",
+    "title": "Sign in and reach the dashboard",
+    "description": "An authenticated user can sign in with email and password and land on the dashboard.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the dashboard is displayed"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC002",
+    "title": "Send a single message from the composer",
+    "description": "This verifies that a user can open the message composer, send a single WhatsApp message, and see it appear in outgoing history with a live status.",
+    "category": "Messages, New Message & Blast Modal",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/messages"
+      },
+      {
+        "type": "action",
+        "description": "Open the message composer"
+      },
+      {
+        "type": "action",
+        "description": "Enter a valid recipient and message text"
+      },
+      {
+        "type": "action",
+        "description": "Submit the message form"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the outgoing message is queued or sent"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a live message status update is visible"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC003",
+    "title": "Send a message from synced contacts",
+    "description": "An authenticated user can compose and send a single message to a synced contact and see it appear in the outgoing history.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/messages"
+      },
+      {
+        "type": "action",
+        "description": "Start a new message"
+      },
+      {
+        "type": "action",
+        "description": "Choose a synced contact as the recipient"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the message content with a valid message"
+      },
+      {
+        "type": "action",
+        "description": "Submit the message"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the outgoing message appears in history"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the message status is visible"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC004",
+    "title": "Open AI Agent Studio from a device and enable the agent",
+    "description": "This verifies that a user can jump from device management into AI Agent Studio and enable AI for a selected device.",
+    "category": "AI Agent Studio",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/agents"
+      },
+      {
+        "type": "action",
+        "description": "Select a WhatsApp device"
+      },
+      {
+        "type": "action",
+        "description": "Enable the AI agent"
+      },
+      {
+        "type": "action",
+        "description": "Save the AI agent configuration"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a success confirmation is visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the agent is shown as enabled"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC005",
+    "title": "Enable AI Agent and save core behavior settings",
+    "description": "A power user can enable AI Agent behavior and save the main routing and prompt configuration for a device.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/agents"
+      },
+      {
+        "type": "action",
+        "description": "Enable the AI Agent"
+      },
+      {
+        "type": "action",
+        "description": "Choose a routing priority"
+      },
+      {
+        "type": "action",
+        "description": "Edit the system prompt"
+      },
+      {
+        "type": "action",
+        "description": "Save the AI Agent settings"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the AI Agent is enabled"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the saved AI Agent configuration is displayed"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC006",
+    "title": "Update a device's webhook and media settings",
+    "description": "This verifies that an account admin can open a WhatsApp device and save webhook, API key, and media limit settings.",
+    "category": "Device Management",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/devices"
+      },
+      {
+        "type": "action",
+        "description": "Open the settings for a WhatsApp device"
+      },
+      {
+        "type": "action",
+        "description": "Update the webhook, API key, and media limit settings"
+      },
+      {
+        "type": "action",
+        "description": "Save the device settings"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a success confirmation is visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the device settings are reflected on the page"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC007",
+    "title": "Open a device and save updated webhook and media settings",
+    "description": "An authenticated user can open a device settings modal, update webhook and media-related settings, and save the changes.",
+    "category": "Device Management & Webhook Settings",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/devices"
+      },
+      {
+        "type": "action",
+        "description": "Open the device settings modal"
+      },
+      {
+        "type": "action",
+        "description": "Update the webhook setting"
+      },
+      {
+        "type": "action",
+        "description": "Update the media limit setting"
+      },
+      {
+        "type": "action",
+        "description": "Save the device settings"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the updated device settings are saved"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a success confirmation is visible"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC008",
+    "title": "Configure AI routing and prompt settings for a device",
+    "description": "This verifies that a user can set routing priority, edit the system prompt, choose allowed tools, and save the AI agent configuration.",
+    "category": "AI Agent Studio",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/agents"
+      },
+      {
+        "type": "action",
+        "description": "Select a WhatsApp device"
+      },
+      {
+        "type": "action",
+        "description": "Choose a routing priority mode"
+      },
+      {
+        "type": "action",
+        "description": "Edit the system prompt"
+      },
+      {
+        "type": "action",
+        "description": "Select allowed tools"
+      },
+      {
+        "type": "action",
+        "description": "Save the AI agent configuration"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a success confirmation is visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the updated AI routing settings are reflected on the page"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC009",
+    "title": "Monitor human takeover status for a message",
+    "description": "An authenticated user can open message controls and observe human takeover status for an active conversation.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/messages"
+      },
+      {
+        "type": "action",
+        "description": "Open the human takeover controls"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the human takeover status is visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the message activity updates are visible"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC010",
+    "title": "Generate and save a new device API key",
+    "description": "An authenticated user can generate a new API key from device settings and save the updated configuration.",
+    "category": "Device Management & Webhook Settings",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/devices"
+      },
+      {
+        "type": "action",
+        "description": "Open the device settings modal"
+      },
+      {
+        "type": "action",
+        "description": "Generate a new API key"
+      },
+      {
+        "type": "action",
+        "description": "Save the device settings"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the device API key is updated"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a success confirmation is visible"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC011",
+    "title": "Send a blast message from the composer",
+    "description": "This verifies that a user can compose a blast message, submit it for multiple recipients, and see it queued in outgoing history.",
+    "category": "Messages, New Message & Blast Modal",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/messages"
+      },
+      {
+        "type": "action",
+        "description": "Open the message composer"
+      },
+      {
+        "type": "action",
+        "description": "Enter multiple valid recipients and message text"
+      },
+      {
+        "type": "action",
+        "description": "Submit the blast message form"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the blast is queued for outgoing delivery"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the outgoing history shows the new blast entry"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC012",
+    "title": "Send a blast to manual recipients",
+    "description": "An authenticated user can create a blast with valid manual recipients and submit it successfully.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/messages"
+      },
+      {
+        "type": "action",
+        "description": "Start a new blast"
+      },
+      {
+        "type": "action",
+        "description": "Enter valid manual recipient numbers"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the blast message content with a valid message"
+      },
+      {
+        "type": "action",
+        "description": "Submit the blast"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the blast is created"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the blast status is visible"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC013",
+    "title": "Review message history filters and KPI counts",
+    "description": "This verifies that a user can inspect message KPIs and filter the outgoing message history by search term, status, and device.",
+    "category": "Messages, New Message & Blast Modal",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/messages"
+      },
+      {
+        "type": "action",
+        "description": "Apply a search filter to the message history"
+      },
+      {
+        "type": "action",
+        "description": "Filter messages by status"
+      },
+      {
+        "type": "action",
+        "description": "Filter messages by device"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify message KPI counters are visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the message list reflects the selected filters"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC014",
+    "title": "Review dashboard KPIs and device summary",
+    "description": "An authenticated user can view the main operational summaries and device overview from the dashboard.",
+    "category": "User Dashboard Overview",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify KPI cards are displayed"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the device summary is displayed"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC015",
+    "title": "Review dashboard KPIs and open device management",
+    "description": "This verifies that an authenticated user can see dashboard operational summaries and navigate into device management from the protected workspace.",
+    "category": "Dashboard",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /dashboard"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify dashboard KPI overview content is visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify device management entry points are visible"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC016",
+    "title": "Search contacts within a selected device",
+    "description": "This verifies that a user can filter the contacts directory by device and search for matching synchronized contacts.",
+    "category": "Contacts Directory",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/contacts"
+      },
+      {
+        "type": "action",
+        "description": "Select a WhatsApp device"
+      },
+      {
+        "type": "action",
+        "description": "Search for a contact by name or phone number"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify matching contacts are displayed"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the contacts list is scoped to the selected device"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC017",
+    "title": "Browse message history with filters",
+    "description": "A support or operator user can filter message history and review the resulting message list.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/messages"
+      },
+      {
+        "type": "action",
+        "description": "Apply a message history filter"
+      },
+      {
+        "type": "action",
+        "description": "Search for a message"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the filtered message history is displayed"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC018",
+    "title": "Open AI Agent settings from the dashboard",
+    "description": "An authenticated user can use the dashboard shortcut to reach the AI Agent configuration page.",
+    "category": "User Dashboard Overview",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Click the shortcut to the AI Agent settings"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the AI Agent configuration page is displayed"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC019",
+    "title": "Connect Google Sheets to an AI agent",
+    "description": "This verifies that a user can configure Google Sheets connector details for a device AI agent and save the connector settings.",
+    "category": "AI Agent Studio",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/agents"
+      },
+      {
+        "type": "action",
+        "description": "Select a WhatsApp device"
+      },
+      {
+        "type": "action",
+        "description": "Configure the Google Sheets connector details"
+      },
+      {
+        "type": "action",
+        "description": "Save the connector settings"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a success confirmation is visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the connector settings are reflected on the page"
+      }
+    ],
+    "priority": "High"
+  },
+  {
+    "id": "TC020",
+    "title": "Navigate to protected workspace sections from the dashboard",
+    "description": "An authenticated user can open the main workspace sections from the dashboard navigation.",
+    "category": "User Dashboard Overview",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Click the link to open the contacts section"
+      },
+      {
+        "type": "action",
+        "description": "Click the link to open the messages section"
+      },
+      {
+        "type": "action",
+        "description": "Click the link to open the activity section"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the profile section is displayed"
+      }
+    ],
+    "priority": "Medium"
+  },
+  {
+    "id": "TC021",
+    "title": "Upload knowledge files to the AI agent and save",
+    "description": "This verifies that a user can add knowledge base files for a device AI agent and see the updated configuration after saving.",
+    "category": "AI Agent Studio",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/agents"
+      },
+      {
+        "type": "action",
+        "description": "Select a WhatsApp device"
+      },
+      {
+        "type": "action",
+        "description": "Upload a knowledge base file"
+      },
+      {
+        "type": "action",
+        "description": "Save the AI agent knowledge settings"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a success confirmation is visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the knowledge base update is reflected on the page"
+      }
+    ],
+    "priority": "Medium"
+  },
+  {
+    "id": "TC022",
+    "title": "Monitor activity feed with filters and pagination",
+    "description": "This verifies that a user can browse the activity feed, narrow results with filters, and move through paginated activity entries.",
+    "category": "Activity Feed",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/activity"
+      },
+      {
+        "type": "action",
+        "description": "Apply an activity filter"
+      },
+      {
+        "type": "action",
+        "description": "Go to the next page of activity entries"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify activity feed entries are visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the filtered activity results are displayed"
+      }
+    ],
+    "priority": "Medium"
+  },
+  {
+    "id": "TC023",
+    "title": "Upload knowledge and connect Google Sheets for an AI Agent",
+    "description": "A power user can add knowledge sources and configure the Google Sheets connector as part of AI Agent setup.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/agents"
+      },
+      {
+        "type": "action",
+        "description": "Upload a valid knowledge file"
+      },
+      {
+        "type": "action",
+        "description": "Configure the Google Sheets connector"
+      },
+      {
+        "type": "action",
+        "description": "Save the AI Agent settings"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the knowledge source is attached"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the Google Sheets connector is saved"
+      }
+    ],
+    "priority": "Medium"
+  },
+  {
+    "id": "TC024",
+    "title": "Browse device-scoped contacts and refresh a contact name",
+    "description": "An authenticated user can view contacts for a selected device and trigger a manual name refresh for a contact.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/contacts"
+      },
+      {
+        "type": "action",
+        "description": "Select a device"
+      },
+      {
+        "type": "action",
+        "description": "Search for a contact"
+      },
+      {
+        "type": "action",
+        "description": "Refresh the contact name manually"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the filtered contacts list is displayed"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the refreshed contact name is visible"
+      }
+    ],
+    "priority": "Medium"
+  },
+  {
+    "id": "TC025",
+    "title": "Review activity feed and move through pages",
+    "description": "A support or ops user can filter the activity feed and continue through additional pages of results.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/activity"
+      },
+      {
+        "type": "action",
+        "description": "Apply an activity filter"
+      },
+      {
+        "type": "action",
+        "description": "Go to the next page of activity results"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify activity feed results are displayed"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the next page of activity results is displayed"
+      }
+    ],
+    "priority": "Medium"
+  },
+  {
+    "id": "TC026",
+    "title": "Review account profile and limits",
+    "description": "An authenticated user can open the profile page and review account summary and usage limits.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/profile"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the account profile summary is displayed"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the account limits are displayed"
+      }
+    ],
+    "priority": "Medium"
+  },
+  {
+    "id": "TC027",
+    "title": "View account profile and limits",
+    "description": "This verifies that a user can open the profile page and review account summary and usage limits.",
+    "category": "Profile",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with {{LOGIN_USER}}"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with {{LOGIN_PASSWORD}}"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "action",
+        "description": "Navigate to /users/profile"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify account profile summary is visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify usage limits are visible"
+      }
+    ],
+    "priority": "Medium"
+  },
+  {
+    "id": "TC028",
+    "title": "Show a sign-in error for invalid credentials",
+    "description": "A user entering invalid credentials sees a generic sign-in error and does not access the dashboard.",
+    "category": "Email Password Login",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with invalid@example.com"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with invalid-password"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a generic sign-in error is visible"
+      }
+    ],
+    "priority": "Low"
+  },
+  {
+    "id": "TC029",
+    "title": "Handle an invalid login attempt",
+    "description": "This verifies that the login page rejects invalid credentials and shows an authentication error without entering the protected workspace.",
+    "category": "Authentication",
+    "steps": [
+      {
+        "type": "action",
+        "description": "Navigate to /auth/login"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the email field with an invalid email value"
+      },
+      {
+        "type": "action",
+        "description": "Fill in the password field with an invalid password value"
+      },
+      {
+        "type": "action",
+        "description": "Submit the login form"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify a login error is visible"
+      },
+      {
+        "type": "assertion",
+        "description": "Verify the protected workspace is not displayed"
+      }
+    ],
+    "priority": "Low"
+  }
+]

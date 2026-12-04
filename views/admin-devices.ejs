@@ -16,10 +16,20 @@
       <div class="card bg-base-100 border border-base-300/70 shadow-sm">
         <div class="card-body p-5">
           <!-- Filter -->
-          <form method="GET" action="/admin/devices" class="flex flex-col sm:flex-row gap-3 mb-5">
+          <form method="GET" action="/admin/devices" class="flex flex-col sm:flex-row flex-wrap gap-3 mb-5">
+            <div class="join flex-1 min-w-[200px]">
+              <input type="text" name="q" value="<%= typeof filterQ !== 'undefined' ? filterQ : '' %>"
+                     class="input input-sm input-bordered join-item flex-1"
+                     placeholder="Cari nama device, Session ID, atau nomor..." />
+              <button type="submit" class="btn btn-sm btn-ghost join-item border border-base-300" title="Cari">
+                <i data-lucide="search" class="w-4 h-4"></i>
+              </button>
+            </div>
             <select name="status" class="select select-sm select-bordered" onchange="this.form.submit()">
               <option value="" <%= filterStatus === '' ? 'selected' : '' %>>Semua Status</option>
               <option value="connected"    <%= filterStatus === 'connected'    ? 'selected' : '' %>>Connected</option>
+              <option value="connecting"   <%= filterStatus === 'connecting'   ? 'selected' : '' %>>Connecting</option>
+              <option value="qr-code"      <%= filterStatus === 'qr-code'      ? 'selected' : '' %>>QR Code</option>
               <option value="disconnected" <%= filterStatus === 'disconnected' ? 'selected' : '' %>>Disconnected</option>
             </select>
             <select name="userId" class="select select-sm select-bordered" onchange="this.form.submit()">
@@ -30,6 +40,9 @@
               </option>
               <% }) %>
             </select>
+            <% if (filterStatus || filterUserId || (typeof filterQ !== 'undefined' && filterQ)) { %>
+            <a href="/admin/devices" class="btn btn-sm btn-ghost">Reset</a>
+            <% } %>
             <span class="text-xs text-base-content/40 self-center ml-auto"><%= totalCount %> device</span>
           </form>
 
@@ -48,26 +61,32 @@
               </thead>
               <tbody>
                 <% devices.forEach(device => { %>
-                <tr class="hover:bg-base-50">
+                <tr class="hover:bg-base-50" data-device-id="<%= device.id %>">
                   <td>
                     <div class="font-medium text-sm text-base-content"><%= device.name %></div>
-                    <div class="text-xs text-base-content/40 font-mono"><%= device.sessionId %></div>
+                    <div class="text-xs text-base-content/40 font-mono">
+                      <%= device.sessionId %><% if (device.phoneNumber) { %> · <%= device.phoneNumber %><% } %>
+                    </div>
                   </td>
                   <td>
                     <div class="text-sm text-base-content/80"><%= device.User ? (device.User.name || device.User.email) : '\u2014' %></div>
                     <div class="text-xs text-base-content/40"><%= device.User ? device.User.email : '' %></div>
                   </td>
-                  <td>
+                  <td class="device-status-cell">
                     <% if (device.status === 'connected') { %>
                     <span class="badge badge-success badge-sm gap-1"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Connected</span>
+                    <% } else if (device.status === 'connecting') { %>
+                    <span class="badge badge-warning badge-sm gap-1"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>Connecting</span>
+                    <% } else if (device.status === 'qr-code') { %>
+                    <span class="badge badge-info badge-sm">QR Code</span>
                     <% } else { %>
                     <span class="badge badge-error badge-sm">Disconnected</span>
                     <% } %>
                   </td>
                   <td>
-                    <form method="POST" action="/admin/accounts/toggle-media/<%= device.id %>">
+                    <form method="POST" action="/admin/accounts/toggle-media/<%= device.id %>" class="admin-ajax-form" data-action-type="toggle-media" data-device-id="<%= device.id %>">
                       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                      <button type="submit" class="btn btn-xs <%= device.allowMedia ? 'btn-success' : 'btn-ghost' %>">
+                      <button type="submit" class="device-media-btn btn btn-xs <%= device.allowMedia ? 'btn-success' : 'btn-ghost' %>">
                         <%= device.allowMedia ? 'ON' : 'OFF' %>
                       </button>
                     </form>
@@ -76,25 +95,52 @@
                     <%= device.lastConnectedAt ? new Date(device.lastConnectedAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '\u2014' %>
                   </td>
                   <td class="text-right">
-                    <%# Form delete — id unik per device, dipisah dari tombol trigger %>
-                    <form
-                      id="admin-delete-device-<%= device.id %>"
-                      method="POST"
-                      action="/admin/accounts/delete/<%= device.id %>">
-                      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                    </form>
-                    <%# Tombol trigger modal — pakai formId pattern %>
-                    <button
-                      type="button"
-                      class="btn btn-ghost btn-xs text-error"
-                      @click="$dispatch('open-confirm-modal', {
-                        title: 'Hapus Device',
-                        message: 'Aksi ini tidak dapat dibatalkan.',
-                        confirmLabel: 'Ya, Hapus',
-                        formId: 'admin-delete-device-<%= device.id %>'
-                      })">
-                      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                    </button>
+                    <div class="inline-flex items-center justify-end gap-1">
+                      <form
+                        id="admin-disconnect-device-<%= device.id %>"
+                        method="POST"
+                        action="/admin/accounts/disconnect/<%= device.id %>"
+                        class="admin-ajax-form"
+                        data-action-type="disconnect"
+                        data-device-id="<%= device.id %>">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                      </form>
+                      <button
+                        type="button"
+                        title="Putus Koneksi"
+                        class="device-disconnect-btn btn btn-ghost btn-xs text-warning <%= device.status === 'disconnected' ? 'hidden' : '' %>"
+                        @click="$dispatch('open-confirm-modal', {
+                          title: 'Putus Koneksi Device',
+                          message: 'Koneksi WhatsApp untuk <%= device.name %> akan diputus paksa.',
+                          confirmLabel: 'Ya, Putus Koneksi',
+                          formId: 'admin-disconnect-device-<%= device.id %>'
+                        })">
+                        <i data-lucide="unplug" class="w-3.5 h-3.5"></i>
+                      </button>
+                      <%# Form delete — id unik per device, dipisah dari tombol trigger %>
+                      <form
+                        id="admin-delete-device-<%= device.id %>"
+                        method="POST"
+                        action="/admin/accounts/delete/<%= device.id %>"
+                        class="admin-ajax-form"
+                        data-action-type="delete"
+                        data-device-id="<%= device.id %>">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                      </form>
+                      <%# Tombol trigger modal — pakai formId pattern %>
+                      <button
+                        type="button"
+                        title="Hapus Device"
+                        class="btn btn-ghost btn-xs text-error"
+                        @click="$dispatch('open-confirm-modal', {
+                          title: 'Hapus Device',
+                          message: 'Device beserta sesinya akan dihapus permanen. Aksi ini tidak dapat dibatalkan.',
+                          confirmLabel: 'Ya, Hapus',
+                          formId: 'admin-delete-device-<%= device.id %>'
+                        })">
+                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                      </button>
+                    </div>
                   </td>
                 </tr>
                 <% }) %>
@@ -107,7 +153,7 @@
           <div class="flex justify-center mt-5">
             <div class="join">
               <% for (let i = 1; i <= totalPages; i++) { %>
-              <a href="/admin/devices?page=<%= i %>&status=<%= encodeURIComponent(filterStatus) %>&userId=<%= encodeURIComponent(filterUserId) %>"
+              <a href="/admin/devices?page=<%= i %>&status=<%= encodeURIComponent(filterStatus) %>&userId=<%= encodeURIComponent(filterUserId) %>&q=<%= encodeURIComponent(typeof filterQ !== 'undefined' ? filterQ : '') %>"
                  class="join-item btn btn-sm <%= currentPage === i ? 'btn-active' : 'btn-ghost' %>">
                 <%= i %>
               </a>
@@ -134,6 +180,112 @@
     <%- include('partials/nav/sidebar-admin') %>
   </div>
 </div>
-<%- include('partials/core/scripts', { loadSocketIO: false }) %>
+<div id="admin-toast-wrap" class="toast toast-top toast-end z-50"></div>
+<%- include('partials/core/scripts', { loadSocketIO: true }) %>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const toastWrap = document.getElementById('admin-toast-wrap');
+    const showToast = (msg, isError = false) => {
+      if (!toastWrap || !msg) return;
+      const box = document.createElement('div');
+      box.className = 'alert py-2 px-4 shadow-md text-xs ' + (isError ? 'alert-error' : 'alert-success');
+      const span = document.createElement('span');
+      span.textContent = msg;
+      box.appendChild(span);
+      toastWrap.appendChild(box);
+      setTimeout(() => box.remove(), 3500);
+    };
+
+    const renderStatusBadge = (cell, status) => {
+      if (!cell) return;
+      const badge = document.createElement('span');
+      if (status === 'connected') {
+        badge.className = 'badge badge-success badge-sm gap-1';
+        const dot = document.createElement('span');
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-current';
+        badge.appendChild(dot);
+        badge.appendChild(document.createTextNode('Connected'));
+      } else if (status === 'connecting') {
+        badge.className = 'badge badge-warning badge-sm gap-1';
+        const dot = document.createElement('span');
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-current';
+        badge.appendChild(dot);
+        badge.appendChild(document.createTextNode('Connecting'));
+      } else if (status === 'qr-code') {
+        badge.className = 'badge badge-info badge-sm';
+        badge.textContent = 'QR Code';
+      } else {
+        badge.className = 'badge badge-error badge-sm';
+        badge.textContent = 'Disconnected';
+      }
+      cell.replaceChildren(badge);
+    };
+
+    const applyDeviceUpdate = (payload) => {
+      if (!payload || !payload.accountId) return;
+      const row = document.querySelector('tr[data-device-id="' + CSS.escape(String(payload.accountId)) + '"]');
+      if (!row) return;
+      if (typeof payload.allowMedia === 'boolean') {
+        const mediaBtn = row.querySelector('.device-media-btn');
+        if (mediaBtn) {
+          mediaBtn.className = 'device-media-btn btn btn-xs ' + (payload.allowMedia ? 'btn-success' : 'btn-ghost');
+          mediaBtn.textContent = payload.allowMedia ? 'ON' : 'OFF';
+        }
+      }
+      if (payload.status) {
+        renderStatusBadge(row.querySelector('.device-status-cell'), payload.status);
+        const discBtn = row.querySelector('.device-disconnect-btn');
+        if (discBtn) discBtn.classList.toggle('hidden', payload.status === 'disconnected');
+      }
+    };
+
+    const removeDeviceRow = (accountId) => {
+      if (!accountId) return;
+      const row = document.querySelector('tr[data-device-id="' + CSS.escape(String(accountId)) + '"]');
+      if (row) row.remove();
+    };
+
+    document.querySelectorAll('.admin-ajax-form').forEach((form) => {
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const csrfInput = form.querySelector('input[name="_csrf"]');
+        const submitBtn = form.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const res = await fetch(form.action, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+              ...(csrfInput ? { 'CSRF-Token': csrfInput.value } : {}),
+            },
+            body: new URLSearchParams(new FormData(form)),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            showToast(data.error || 'Aksi gagal diproses.', true);
+            return;
+          }
+          if (form.dataset.actionType === 'delete') {
+            removeDeviceRow(data.accountId);
+          } else {
+            applyDeviceUpdate(data);
+          }
+          if (data.message) showToast(data.message);
+        } catch (_) {
+          showToast('Terjadi kesalahan jaringan.', true);
+        } finally {
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      });
+    });
+
+    if (typeof socket !== 'undefined') {
+      socket.on('admin-device-updated', applyDeviceUpdate);
+      socket.on('admin-device-status', applyDeviceUpdate);
+      socket.on('admin-device-deleted', (data) => removeDeviceRow(data && data.accountId));
+    }
+  });
+</script>
 </body>
 </html>

@@ -6,8 +6,10 @@ const fs = require('fs');
 const path = require('path');
 const { marked } = require('marked');
 const logger = require('../config/logger');
+const { WhatsAppAccount } = require('../models');
 
 const MD_PATH = path.join(__dirname, '..', 'docs', 'PANDUAN-PENGGUNA.md');
+const SESSION_PLACEHOLDER = 'SESSION_ID_PERANGKAT';
 
 // marked 18: renderer parsial HANYA boleh dipasang lewat marked.use() (merge
 // dengan renderer default). Melewatkannya via opsi marked.parse() justru
@@ -81,13 +83,50 @@ const renderGuide = () => {
     return cache;
 };
 
-const getPanduan = (req, res) => {
+const selectUserDevice = (devices, requestedDeviceId) => {
+    if (!Array.isArray(devices) || devices.length === 0) return null;
+    if (requestedDeviceId) {
+        const match = devices.find((d) => String(d.id) === String(requestedDeviceId));
+        if (match) return match;
+    }
+    return devices[0];
+};
+
+const applyDeviceSession = (html, selectedDevice) => {
+    const replacement = selectedDevice?.sessionId ? escapeHtml(selectedDevice.sessionId) : SESSION_PLACEHOLDER;
+    return String(html).replaceAll(SESSION_PLACEHOLDER, replacement);
+};
+
+const getPanduan = async (req, res) => {
     try {
         const { toc, html } = renderGuide();
+        let devices = [];
+        if (req.user && req.user.id) {
+            try {
+                const rows = await WhatsAppAccount.findAll({
+                    where: { userId: req.user.id },
+                    attributes: ['id', 'name', 'sessionId', 'status'],
+                    order: [['createdAt', 'ASC'], ['id', 'ASC']],
+                });
+                devices = rows.map((row) => ({
+                    id: row.id,
+                    name: row.name,
+                    sessionId: row.sessionId,
+                    status: row.status,
+                }));
+            } catch (dbErr) {
+                logger.warn('Gagal mengambil daftar device untuk panduan:', dbErr);
+            }
+        }
+        const selectedDevice = selectUserDevice(devices, req.query?.device);
+        const contentHtml = applyDeviceSession(html, selectedDevice);
         res.render('panduan', {
             user: req.user || null,
             toc,
-            contentHtml: html,
+            contentHtml,
+            devices,
+            selectedDevice,
+            sessionPlaceholder: SESSION_PLACEHOLDER,
         });
     } catch (err) {
         logger.error('Gagal memuat panduan:', err);
@@ -95,4 +134,4 @@ const getPanduan = (req, res) => {
     }
 };
 
-module.exports = { getPanduan };
+module.exports = { getPanduan, selectUserDevice, applyDeviceSession, renderGuide };

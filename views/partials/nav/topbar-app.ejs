@@ -2,17 +2,24 @@
 <%# Variabel: user (object dari res.locals) %>
 
 <div class="navbar bg-base-100 border-b border-base-300/60 px-4 min-h-14 sticky top-0 z-30">
-  <!-- Tombol buka sidebar (mobile) -->
-  <div class="navbar-start">
+  <!-- Tombol buka sidebar (mobile) & tombol kontekstual -->
+  <div class="navbar-start gap-2">
     <label for="app-drawer" class="btn btn-ghost btn-sm drawer-button lg:hidden">
       <i data-lucide="menu" class="w-5 h-5"></i>
     </label>
-    <a href="/" class="flex items-center gap-2 ml-2 lg:ml-0">
+    <%# Logo di topbar hanya tampil di mobile/tablet; di desktop sudah ada di sidebar agar tidak dobel %>
+    <a href="/dashboard" class="flex items-center gap-2 ml-1 lg:hidden">
       <div class="bg-brand-600 rounded-lg p-1">
         <i data-lucide="message-circle" class="w-4 h-4 text-white"></i>
       </div>
-      <span class="font-bold text-base text-base-content tracking-tight hidden sm:inline">WA-Bot</span>
+      <span class="font-bold text-base text-base-content tracking-tight">WA-Bot</span>
     </a>
+    <% if (typeof currentPath !== 'undefined' && currentPath.startsWith('/admin')) { %>
+    <a href="/dashboard" class="btn btn-ghost btn-sm gap-1.5 text-base-content/80 hover:text-brand-600">
+      <i data-lucide="arrow-left" class="w-4 h-4"></i>
+      <span class="hidden sm:inline">Dashboard</span>
+    </a>
+    <% } %>
   </div>
 
   <div class="navbar-end gap-1">
@@ -66,6 +73,11 @@
         <li>
           <a href="/panduan" class="gap-2">
             <i data-lucide="book-open" class="w-4 h-4"></i> Panduan
+          </a>
+        </li>
+        <li>
+          <a href="/" class="gap-2">
+            <i data-lucide="globe" class="w-4 h-4"></i> Halaman Utama
           </a>
         </li>
         <div class="divider my-0.5"></div>

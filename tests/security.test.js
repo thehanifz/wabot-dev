@@ -107,3 +107,37 @@ test('signWebhookPayload produces distinct per-device HMAC signatures using devi
     assert.notEqual(sigA, sigB);
     assert.equal(signWebhookPayload(body, null), null);
 });
+
+test('loginWithPassword returns 404 when disabled and generic anti-enumeration error on invalid input', async () => {
+    const { loginWithPassword } = require('../controllers/auth.controller');
+    const prevFlag = process.env.ENABLE_PASSWORD_LOGIN;
+
+    try {
+        process.env.ENABLE_PASSWORD_LOGIN = 'false';
+        let statusCode = 200;
+        let sentBody = null;
+        await loginWithPassword(
+            { body: { email: 'a@b.com', password: 'secret' } },
+            { status: (c) => { statusCode = c; return { send: (b) => { sentBody = b; } }; } },
+            () => {}
+        );
+        assert.equal(statusCode, 404);
+        assert.equal(sentBody, 'Not Found');
+
+        process.env.ENABLE_PASSWORD_LOGIN = 'true';
+        const flashes = [];
+        let redirectedTo = null;
+        const reqMock = { body: { email: '', password: '' }, flash: (k, v) => flashes.push({ k, v }) };
+        await loginWithPassword(
+            reqMock,
+            { redirect: (u) => { redirectedTo = u; } },
+            () => {}
+        );
+        assert.equal(redirectedTo, '/auth/login');
+        assert.equal(flashes[0]?.k, 'error_msg');
+        assert.equal(flashes[0]?.v, 'Email atau password salah.');
+    } finally {
+        if (prevFlag === undefined) delete process.env.ENABLE_PASSWORD_LOGIN;
+        else process.env.ENABLE_PASSWORD_LOGIN = prevFlag;
+    }
+});

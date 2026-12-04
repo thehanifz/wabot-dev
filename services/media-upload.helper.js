@@ -43,7 +43,7 @@ const LEGACY_OFFICE_MIMES = new Set([
     'application/vnd.ms-powerpoint',
 ]);
 
-const TEXT_MIMES = new Set(['text/plain', 'text/csv', 'application/json']);
+const TEXT_MIMES = new Set(['text/plain', 'text/csv', 'text/markdown', 'text/x-markdown', 'application/json']);
 
 const normalizeMime = (rawMime) => String(rawMime || '').split(';')[0].trim().toLowerCase();
 

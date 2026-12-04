@@ -21,11 +21,11 @@
           </li>
           <li class="flex items-start gap-3">
             <div class="bg-brand-100 rounded-full p-1.5 shrink-0 mt-0.5"><i data-lucide="key" class="w-4 h-4 text-brand-600"></i></div>
-            <div><span class="font-semibold text-base-content text-sm">API Key Terenkripsi</span><p class="text-sm text-base-content/55 mt-0.5">API key disimpan terenkripsi di database, bukan plaintext.</p></div>
+            <div><span class="font-semibold text-base-content text-sm">Kredensial &amp; API Key Terenkripsi</span><p class="text-sm text-base-content/55 mt-0.5">API key serta secret AI Agent dan Webhook dienkripsi AES-256-GCM sebelum disimpan.</p></div>
           </li>
           <li class="flex items-start gap-3">
             <div class="bg-brand-100 rounded-full p-1.5 shrink-0 mt-0.5"><i data-lucide="webhook" class="w-4 h-4 text-brand-600"></i></div>
-            <div><span class="font-semibold text-base-content text-sm">Webhook HMAC Signature</span><p class="text-sm text-base-content/55 mt-0.5">Payload webhook ditandatangani HMAC-SHA256 untuk verifikasi penerima.</p></div>
+            <div><span class="font-semibold text-base-content text-sm">SSRF &amp; Webhook HMAC Protection</span><p class="text-sm text-base-content/55 mt-0.5">Validasi IP privat anti-SSRF pada webhook/knowledge URL serta payload bertanda tangan HMAC-SHA256.</p></div>
           </li>
         </ul>
       </div>
@@ -37,7 +37,7 @@
             <div class="badge badge-success gap-1 ml-auto text-xs">Protected</div>
           </div>
           <ul class="space-y-3">
-            <% [['OAuth 2.0','Active'],['CSRF Token','Active'],['Rate Limiter','Active'],['Encrypted API Keys','Active'],['HMAC Webhook','Active'],['Content Security Policy','Active']].forEach(([label,status]) => { %>
+            <% [['OAuth 2.0 & RBAC','Active'],['CSRF Token','Active'],['Rate Limiter','Active'],['AES-256-GCM Secrets','Active'],['HMAC Webhook & Anti-SSRF','Active'],['Content Security Policy','Active']].forEach(([label,status]) => { %>
             <li class="flex items-center justify-between text-sm">
               <span class="text-base-content/70"><%= label %></span>
               <span class="badge badge-success badge-sm"><%= status %></span>

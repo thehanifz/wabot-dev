@@ -1,4 +1,4 @@
-const { WhatsAppAccount, User, OutgoingMessage, Message } = require('../models');
+const { WhatsAppAccount, User, OutgoingMessage, Message, AgentConfig } = require('../models');
 const { Op } = require('sequelize');
 const logger = require('../config/logger');
 const BaileysService = require('../services/baileys.service');
@@ -9,6 +9,11 @@ const getDashboard = async (req, res) => {
         const user = await User.findByPk(req.user.id);
         const accounts = await WhatsAppAccount.findAll({
             where: { userId: req.user.id },
+            include: [{
+                model: AgentConfig,
+                attributes: ['isEnabled', 'routingMode'],
+                required: false,
+            }],
             order: [['createdAt', 'ASC']],
         });
 
@@ -21,6 +26,8 @@ const getDashboard = async (req, res) => {
             allowMedia: account.allowMedia,
             maxFileSize: account.maxFileSize,
             allowedMimeTypes: account.allowedMimeTypes || [],
+            agentEnabled: Boolean(account.AgentConfig?.isEnabled),
+            agentRoutingMode: account.AgentConfig?.routingMode || 'ai_only',
         }));
 
         const sessionLimit = user?.sessionLimit ?? 1;

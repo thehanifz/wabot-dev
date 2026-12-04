@@ -170,3 +170,8 @@ coverage/
 .yarn-integrity
 .yarnrc.yml
 .pnp.*
+
+# AI Agent isolated workspaces
+workspaces/
+testsprite_tests/tmp/
+testsprite_tests/tmp/config.json

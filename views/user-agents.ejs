@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="wabot">
+<head><%- include('partials/core/head', { title: 'AI Agent' }) %></head>
+<body class="bg-base-200 min-h-screen">
+<div class="drawer lg:drawer-open">
+  <input id="app-drawer" type="checkbox" class="drawer-toggle" />
+  <div class="drawer-content flex flex-col min-h-screen">
+    <%- include('partials/nav/topbar-app') %>
+    <main class="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6">
+      <%- include('partials/core/flash-alert') %>
+      <%- include('partials/core/page-header', {
+        pageTitle: 'AI Agent Studio',
+        pageSubtitle: 'Atur persona bot, prioritas AI vs Webhook, knowledge base, Google Sheets, dan pantau sesi aktif secara langsung.'
+      }) %>
+
+      <% if (!userAccounts || userAccounts.length === 0) { %>
+        <%- include('partials/core/empty-state', {
+          emptyIcon: 'smartphone',
+          emptyTitle: 'Belum ada device',
+          emptyDesc: 'Tambahkan dan hubungkan minimal 1 device WhatsApp sebelum mengatur AI Agent.',
+          emptyAction: '<a href="/users/devices/new" class="btn btn-primary btn-sm gap-2"><i data-lucide="plus" class="w-4 h-4"></i>Tambah Device</a>'
+        }) %>
+      <% } else { %>
+
+      <!-- Bar Atas: Pilih Device + Ringkasan Status & Kuota -->
+      <div class="card bg-base-100 border border-base-300/70 shadow-sm mb-5">
+        <div class="card-body p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div class="flex flex-wrap items-center gap-3">
+            <label for="agent-device-selector" class="text-xs font-medium text-base-content/60">Pilih Device:</label>
+            <select id="agent-device-selector" class="select select-bordered select-sm min-w-[220px]">
+              <% userAccounts.forEach(acc => { %>
+              <option value="<%= acc.id %>" <%= selectedAccount && selectedAccount.id === acc.id ? 'selected' : '' %>>
+                <%= acc.name %> (<%= acc.status === 'connected' ? 'Online' : acc.status %>)<%= acc.AgentConfig?.isEnabled ? ' • AI ON' : '' %>
+              </option>
+              <% }) %>
+            </select>
+            <% if (selectedAccount) { %>
+            <span class="badge badge-sm <%= selectedAccount.status === 'connected' ? 'badge-success' : 'badge-ghost' %>">
+              <%= selectedAccount.status === 'connected' ? 'WhatsApp Online' : selectedAccount.status %>
+            </span>
+            <% } %>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <div class="bg-base-200/70 px-3 py-1.5 rounded-lg border border-base-300/60">
+              Kuota Harian: <strong class="font-mono"><%= user.agentDailyUsed || 0 %> / <%= user.agentDailyLimit ?? 100 %></strong>
+            </div>
+            <span id="agent-live-pill" class="badge badge-sm badge-ghost">Live: Idle</span>
+          </div>
+        </div>
+      </div>
+
+      <% if (!canUseAgent || !globalEnabled) { %>
+      <div class="alert alert-warning shadow-sm mb-5">
+        <i data-lucide="lock" class="w-5 h-5 shrink-0"></i>
+        <div>
+          <h4 class="font-semibold text-sm">Akses AI Agent Belum Aktif</h4>
+          <p class="text-xs mt-0.5">
+            <%= !globalEnabled
+              ? 'Layanan AI Agent sedang dinonaktifkan secara global oleh Admin.'
+              : 'Akun Anda belum memiliki izin AI Agent. Hubungi Admin untuk mengaktifkan izin dan limit kuota harian pada menu Admin → Users.' %>
+          </p>
+        </div>
+      </div>
+      <% } else if (selectedAccount && agentConfigData) { %>
+
+      <div id="agent-feedback-alert" class="alert text-sm mb-4 hidden"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- KOLOM KIRI: Pengaturan Utama, Prioritas Routing, Prompt, Tools & Google Sheets -->
+        <div class="lg:col-span-7 space-y-5">
+          <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+            <div class="card-body p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-base-200">
+                <div>
+                  <h3 class="font-semibold text-base text-base-content">Konfigurasi AI Agent — <%= selectedAccount.name %></h3>
+                  <p class="text-xs text-base-content/50">Atur perilaku agent dan bagaimana pesan masuk dibagi antara AI dan Webhook.</p>
+                </div>
+                <label class="label cursor-pointer gap-2 py-0">
+                  <span class="text-xs font-semibold">Status AI</span>
+                  <input type="checkbox" id="agent-is-enabled" class="toggle toggle-primary" <%= agentConfigData.isEnabled ? 'checked' : '' %> />
+                </label>
+              </div>
+
+              <!-- Prioritas Routing AI Agent vs Webhook -->
+              <div class="form-control bg-base-200/50 p-3.5 rounded-xl border border-base-300/60">
+                <label class="label pt-0 pb-1">
+                  <span class="label-text font-semibold text-sm flex items-center gap-1.5">
+                    <i data-lucide="git-branch" class="w-4 h-4 text-primary"></i>
+                    Prioritas AI Agent vs Webhook
+                  </span>
+                </label>
+                <select id="agent-routing-mode" class="select select-bordered select-sm w-full">
+                  <option value="ai_only" <%= agentConfigData.routingMode === 'ai_only' ? 'selected' : '' %>>AI Agent Saja — AI membalas, Webhook dilewati</option>
+                  <option value="webhook_only" <%= agentConfigData.routingMode === 'webhook_only' ? 'selected' : '' %>>Webhook Saja — Hanya teruskan ke Webhook (AI tidak membalas)</option>
+                  <option value="ai_fallback_webhook" <%= agentConfigData.routingMode === 'ai_fallback_webhook' ? 'selected' : '' %>>Combo: Prioritas AI → Fallback ke Webhook bila AI dijeda/limit/media</option>
+                  <option value="webhook_fallback_ai" <%= agentConfigData.routingMode === 'webhook_fallback_ai' ? 'selected' : '' %>>Combo: Prioritas Webhook → Fallback ke AI bila Webhook gagal/kosong</option>
+                  <option value="parallel" <%= agentConfigData.routingMode === 'parallel' ? 'selected' : '' %>>Paralel — AI membalas DAN Webhook ikut menerima event (untuk log/CRM)</option>
+                </select>
+                <p id="agent-routing-hint" class="text-[11px] text-base-content/60 mt-1.5"></p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="form-control">
+                  <label class="label pb-1"><span class="label-text text-xs font-medium">Provider Engine</span></label>
+                  <select id="agent-provider-type" class="select select-bordered select-sm w-full">
+                    <option value="internal_acp" <%= agentConfigData.providerType === 'internal_acp' ? 'selected' : '' %>>Internal Engine (Antigravity ACP)</option>
+                  </select>
+                </div>
+
+                <div class="form-control">
+                  <label class="label pb-1"><span class="label-text text-xs font-medium">Mode Memori Sesi</span></label>
+                  <select id="agent-session-mode" class="select select-bordered select-sm w-full">
+                    <option value="per_contact" <%= agentConfigData.sessionMode === 'per_contact' ? 'selected' : '' %>>Per Kontak (Memori Terpisah)</option>
+                    <option value="per_account" <%= agentConfigData.sessionMode === 'per_account' ? 'selected' : '' %>>Per Akun (Satu Memori Bersama)</option>
+                  </select>
+                </div>
+
+                <div class="form-control">
+                  <label class="label pb-1"><span class="label-text text-xs font-medium">Jangkauan Balasan</span></label>
+                  <select id="agent-reply-scope" class="select select-bordered select-sm w-full">
+                    <option value="private_only" <%= agentConfigData.replyScope === 'private_only' ? 'selected' : '' %>>Private Chat Saja</option>
+                    <option value="group_mention" <%= agentConfigData.replyScope === 'group_mention' ? 'selected' : '' %>>Private + Grup (Saat Di-mention)</option>
+                    <option value="all" <%= agentConfigData.replyScope === 'all' ? 'selected' : '' %>>Semua Chat (Private &amp; Grup)</option>
+                  </select>
+                </div>
+
+                <div class="form-control">
+                  <label class="label pb-1"><span class="label-text text-xs font-medium">Durasi Human Takeover (Menit)</span></label>
+                  <input type="number" id="agent-takeover-mins" min="1" max="1440" value="<%= agentConfigData.humanTakeoverMinutes || 30 %>" class="input input-bordered input-sm w-full" />
+                </div>
+              </div>
+
+              <div class="form-control">
+                <label class="label pb-1"><span class="label-text text-xs font-medium">System Prompt / Instruksi Persona</span></label>
+                <textarea id="agent-system-prompt" rows="6" maxlength="8000"
+                          placeholder="Contoh: Kamu adalah Customer Service resmi toko kami. Jawab sopan dalam Bahasa Indonesia, cek file di folder knowledge/ sebelum menjawab, dan jangan mengarang harga."
+                          class="textarea textarea-bordered text-sm w-full leading-relaxed"><%= agentConfigData.systemPrompt || '' %></textarea>
+              </div>
+
+              <!-- Allowed Tools -->
+              <div class="form-control border border-base-300 rounded-xl p-3.5 bg-base-200/30">
+                <span class="text-xs font-semibold mb-2 block">Tool yang Diizinkan (Security Policy)</span>
+                <% const toolSet = new Set(agentConfigData.allowedTools || ['read_file', 'list_dir']); %>
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                  <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" class="checkbox checkbox-xs checkbox-primary agent-tool-cb" value="read_file" <%= toolSet.has('read_file') ? 'checked' : '' %>> <span>read_file</span></label>
+                  <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" class="checkbox checkbox-xs checkbox-primary agent-tool-cb" value="list_dir" <%= toolSet.has('list_dir') ? 'checked' : '' %>> <span>list_dir</span></label>
+                  <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" class="checkbox checkbox-xs checkbox-primary agent-tool-cb" value="grep_search" <%= toolSet.has('grep_search') ? 'checked' : '' %>> <span>grep_search</span></label>
+                  <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" class="checkbox checkbox-xs checkbox-primary agent-tool-cb" value="sheets_list_tabs" <%= toolSet.has('sheets_list_tabs') ? 'checked' : '' %>> <span>sheets_list_tabs</span></label>
+                  <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" class="checkbox checkbox-xs checkbox-primary agent-tool-cb" value="sheets_read" <%= toolSet.has('sheets_read') ? 'checked' : '' %>> <span>sheets_read</span></label>
+                  <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" class="checkbox checkbox-xs checkbox-primary agent-tool-cb" value="sheets_append" <%= toolSet.has('sheets_append') ? 'checked' : '' %>> <span>sheets_append</span></label>
+                </div>
+                <p class="text-[11px] text-base-content/50 mt-2">Perintah shell/terminal dan akses file di luar workspace device selalu diblokir otomatis.</p>
+              </div>
+
+              <!-- Konektor Google Sheets -->
+              <div class="form-control border border-base-300 rounded-xl p-3.5 bg-base-200/30 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-semibold">Konektor Google Sheets (Opsional)</span>
+                  <span id="agent-mcp-status" class="badge badge-xs <%= agentConfigData.hasMcpConfig ? 'badge-success' : 'badge-ghost' %>">
+                    <%= agentConfigData.hasMcpConfig ? 'Tersimpan' : 'Belum Terkonfigurasi' %>
+                  </span>
+                </div>
+                <input type="text" id="agent-spreadsheet-id" value="<%= agentConfigData.spreadsheetId || '' %>"
+                       placeholder="Google Spreadsheet ID (contoh: 1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms)"
+                       class="input input-sm input-bordered font-mono text-xs w-full" />
+                <div>
+                  <label class="label py-0 pb-1">
+                    <span class="label-text-alt text-base-content/60">Service Account JSON (terenkripsi AES-256; biarkan kosong jika tidak mengubah):</span>
+                  </label>
+                  <textarea id="agent-sa-json" rows="3" placeholder='{"type":"service_account","client_email":"...","private_key":"..."}'
+                            class="textarea textarea-bordered textarea-xs font-mono w-full"></textarea>
+                </div>
+                <label class="flex items-center gap-2 text-xs cursor-pointer">
+                  <input type="checkbox" id="agent-clear-mcp" class="checkbox checkbox-xs checkbox-error" />
+                  <span class="text-error">Hapus kredensial Google Sheets tersimpan</span>
+                </label>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-base-200">
+                <a href="/users/devices" class="btn btn-ghost btn-sm gap-1">
+                  <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> Kembali ke Devices
+                </a>
+                <button type="button" id="agent-save-btn" class="btn btn-primary btn-sm gap-2">
+                  <i data-lucide="save" class="w-4 h-4"></i> Simpan Pengaturan AI Agent
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- KOLOM KANAN: Knowledge Base, Monitor Real-time, Kontrol Sesi & Human Takeover -->
+        <div class="lg:col-span-5 space-y-5">
+          <!-- Knowledge Base -->
+          <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+            <div class="card-body p-5 space-y-3">
+              <div>
+                <h3 class="font-semibold text-sm text-base-content flex items-center gap-2">
+                  <i data-lucide="book-open" class="w-4 h-4 text-primary"></i>
+                  Knowledge Base Lokal
+                </h3>
+                <p class="text-xs text-base-content/50 mt-0.5">Unggah dokumen referensi (.txt, .md, .pdf, .csv — maks 10 MB/file) ke workspace device.</p>
+              </div>
+              <div class="flex gap-2 items-center">
+                <input type="file" id="agent-kb-file" accept=".txt,.md,.pdf,.csv" class="file-input file-input-bordered file-input-sm flex-1" />
+                <button type="button" id="agent-kb-upload-btn" class="btn btn-sm btn-outline btn-primary">Upload</button>
+              </div>
+              <div id="agent-kb-list" class="space-y-1.5 text-xs max-h-48 overflow-y-auto pt-1">
+                <% if (knowledgeFiles && knowledgeFiles.length > 0) { %>
+                  <% knowledgeFiles.forEach(f => { %>
+                  <div class="flex items-center justify-between gap-2 bg-base-200/50 px-2.5 py-1.5 rounded-lg border border-base-300/60" data-kb-name="<%= f.name %>">
+                    <span class="font-mono truncate"><%= f.name %> (<%= Math.max(1, Math.round((f.size || 0) / 1024)) %> KB)</span>
+                    <button type="button" class="btn btn-ghost btn-xs text-error kb-delete-btn" data-filename="<%= f.name %>">Hapus</button>
+                  </div>
+                  <% }) %>
+                <% } else { %>
+                  <span class="text-base-content/40 block">Belum ada dokumen knowledge base.</span>
+                <% } %>
+              </div>
+            </div>
+          </div>
+
+          <!-- Monitor Real-time -->
+          <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+            <div class="card-body p-5 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <h3 class="font-semibold text-sm text-base-content flex items-center gap-2">
+                  <i data-lucide="activity" class="w-4 h-4 text-primary"></i>
+                  Monitor Aktivitas Real-Time
+                </h3>
+                <span id="agent-live-badge-panel" class="badge badge-xs badge-ghost">Idle</span>
+              </div>
+              <div id="agent-live-log" class="font-mono text-[11px] bg-base-200/60 border border-base-300/60 rounded-lg p-3 h-40 overflow-y-auto space-y-1 text-base-content/75">
+                <div class="text-base-content/40">Menunggu event agent (status / tool_call / error)…</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sesi Aktif & Human Takeover -->
+          <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+            <div class="card-body p-5 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-semibold text-sm text-base-content flex items-center gap-2">
+                    <i data-lucide="users" class="w-4 h-4 text-primary"></i>
+                    Sesi &amp; Human Takeover
+                  </h3>
+                  <p class="text-[11px] text-base-content/50">Membalas manual dari HP otomatis menjeda bot sementara.</p>
+                </div>
+                <button type="button" id="agent-reset-all-btn" class="btn btn-xs btn-outline btn-error">Reset Semua</button>
+              </div>
+
+              <div class="space-y-2 max-h-60 overflow-y-auto">
+                <% if (agentSessions && agentSessions.length > 0) { %>
+                  <% agentSessions.forEach(s => { %>
+                  <div class="agent-session-item flex items-center justify-between gap-2 p-2.5 rounded-lg bg-base-200/50 border border-base-300/60 text-xs" data-session-jid="<%= s.remoteJid %>">
+                    <div class="min-w-0">
+                      <div class="font-medium truncate"><%= s.label %></div>
+                      <div class="font-mono text-[10px] text-base-content/50 truncate"><%= s.remoteJid %></div>
+                      <div class="mt-1">
+                        <span class="agent-session-badge badge badge-xs <%= s.isPaused ? 'badge-warning' : 'badge-success' %>"><%= s.isPaused ? 'Bot Dijeda' : 'Aktif' %></span>
+                      </div>
+                    </div>
+                    <div class="flex flex-col gap-1 shrink-0">
+                      <% if (s.isPaused) { %>
+                      <form method="POST" action="/users/messages/agent/resume" class="agent-session-form" data-session-action="resume">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <input type="hidden" name="accountId" value="<%= s.whatsappAccountId %>">
+                        <input type="hidden" name="remoteJid" value="<%= s.remoteJid %>">
+                        <button type="submit" class="btn btn-xs btn-outline btn-success w-full">Resume Bot</button>
+                      </form>
+                      <% } %>
+                      <form method="POST" action="/users/messages/agent/reset" class="agent-session-form" data-session-action="reset">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <input type="hidden" name="accountId" value="<%= s.whatsappAccountId %>">
+                        <input type="hidden" name="remoteJid" value="<%= s.remoteJid %>">
+                        <button type="submit" class="btn btn-xs btn-ghost text-error w-full">Reset Sesi</button>
+                      </form>
+                    </div>
+                  </div>
+                  <% }) %>
+                <% } else { %>
+                  <p class="text-xs text-base-content/40">Belum ada sesi percakapan AI Agent pada device ini.</p>
+                <% } %>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <% } %>
+      <% } %>
+    </main>
+  </div>
+  <div class="drawer-side z-40">
+    <label for="app-drawer" aria-label="close sidebar" class="drawer-overlay"></label>
+    <%- include('partials/nav/sidebar-user') %>
+  </div>
+</div>
+
+<input type="hidden" id="agent-page-csrf" value="<%= csrfToken %>">
+<%- include('partials/core/scripts', { loadSocketIO: true }) %>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const accountId = '<%= selectedAccount ? selectedAccount.id : "" %>';
+    const csrfToken = document.getElementById('agent-page-csrf')?.value || '';
+
+    document.getElementById('agent-device-selector')?.addEventListener('change', (e) => {
+      window.location.href = '/users/agents?device=' + encodeURIComponent(e.target.value);
+    });
+
+    const routingSelect = document.getElementById('agent-routing-mode');
+    const routingHint = document.getElementById('agent-routing-hint');
+    const ROUTING_HINTS = {
+      ai_only: 'AI membalas chat masuk; Webhook URL pada device tidak dipanggil agar tidak bentrok dengan workflow n8n/eksternal.',
+      webhook_only: 'Semua chat masuk dikirim ke Webhook URL; AI Agent tidak membalas meski toggle AI aktif.',
+      ai_fallback_webhook: 'AI membalas chat terlebih dahulu. Jika AI sedang Human Takeover, kuota habis, atau pesan berisi media, pesan diteruskan ke Webhook.',
+      webhook_fallback_ai: 'Webhook dicoba lebih dulu. Bila Webhook URL kosong atau gagal merespons, AI Agent mengambil alih balasan.',
+      parallel: 'AI membalas sekaligus Webhook tetap dikirimkan event message.incoming (disarankan hanya bila Webhook berfungsi untuk logging CRM).'
+    };
+    const updateRoutingHint = () => {
+      if (routingHint && routingSelect) {
+        routingHint.textContent = ROUTING_HINTS[routingSelect.value] || '';
+      }
+    };
+    updateRoutingHint();
+    routingSelect?.addEventListener('change', updateRoutingHint);
+
+    const feedbackBox = document.getElementById('agent-feedback-alert');
+    const showFeedback = (text, kind = 'info') => {
+      if (!feedbackBox) return;
+      if (!text) {
+        feedbackBox.classList.add('hidden');
+        feedbackBox.textContent = '';
+        return;
+      }
+      feedbackBox.className = 'alert text-sm mb-4 ' + (kind === 'error' ? 'alert-error' : kind === 'success' ? 'alert-success' : 'alert-info');
+      feedbackBox.textContent = text;
+      feedbackBox.classList.remove('hidden');
+      feedbackBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+
+    const bindDeleteButtons = () => {
+      document.querySelectorAll('.kb-delete-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const filename = btn.dataset.filename;
+          if (!accountId || !filename) return;
+          try {
+            const res = await fetch(
+              '/dashboard/accounts/' + encodeURIComponent(accountId) + '/agent/knowledge/' + encodeURIComponent(filename),
+              { method: 'DELETE', headers: { 'X-CSRF-Token': csrfToken } }
+            );
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Gagal menghapus dokumen.');
+            renderKnowledgeFiles(data.files);
+          } catch (err) {
+            showFeedback(err.message, 'error');
+          }
+        });
+      });
+    };
+
+    const renderKnowledgeFiles = (files) => {
+      const container = document.getElementById('agent-kb-list');
+      if (!container) return;
+      if (!Array.isArray(files) || files.length === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'text-base-content/40 block';
+        empty.textContent = 'Belum ada dokumen knowledge base.';
+        container.replaceChildren(empty);
+        return;
+      }
+      const rows = files.map((f) => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between gap-2 bg-base-200/50 px-2.5 py-1.5 rounded-lg border border-base-300/60';
+
+        const lbl = document.createElement('span');
+        lbl.className = 'font-mono truncate';
+        lbl.textContent = f.name + ' (' + Math.max(1, Math.round((f.size || 0) / 1024)) + ' KB)';
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-ghost btn-xs text-error kb-delete-btn';
+        btn.dataset.filename = f.name;
+        btn.textContent = 'Hapus';
+
+        row.appendChild(lbl);
+        row.appendChild(btn);
+        return row;
+      });
+      container.replaceChildren(...rows);
+      bindDeleteButtons();
+    };
+    bindDeleteButtons();
+
+    document.getElementById('agent-save-btn')?.addEventListener('click', async () => {
+      if (!accountId) return;
+      showFeedback('');
+      const allowedTools = Array.from(document.querySelectorAll('.agent-tool-cb:checked')).map((el) => el.value);
+      const payload = {
+        isEnabled: Boolean(document.getElementById('agent-is-enabled')?.checked),
+        routingMode: document.getElementById('agent-routing-mode')?.value || 'ai_only',
+        providerType: document.getElementById('agent-provider-type')?.value || 'internal_acp',
+        sessionMode: document.getElementById('agent-session-mode')?.value || 'per_contact',
+        replyScope: document.getElementById('agent-reply-scope')?.value || 'private_only',
+        humanTakeoverMinutes: document.getElementById('agent-takeover-mins')?.value || '30',
+        systemPrompt: document.getElementById('agent-system-prompt')?.value || '',
+        allowedTools,
+        spreadsheetId: document.getElementById('agent-spreadsheet-id')?.value || '',
+        serviceAccountJson: document.getElementById('agent-sa-json')?.value || '',
+        clearMcpConfig: Boolean(document.getElementById('agent-clear-mcp')?.checked),
+      };
+
+      try {
+        const res = await fetch('/dashboard/accounts/' + encodeURIComponent(accountId) + '/agent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal menyimpan pengaturan AI Agent.');
+        document.getElementById('agent-sa-json').value = '';
+        document.getElementById('agent-clear-mcp').checked = false;
+        const mcpBadge = document.getElementById('agent-mcp-status');
+        if (mcpBadge) {
+          mcpBadge.textContent = data.hasMcpConfig ? 'Tersimpan' : 'Belum Terkonfigurasi';
+          mcpBadge.className = 'badge badge-xs ' + (data.hasMcpConfig ? 'badge-success' : 'badge-ghost');
+        }
+        showFeedback(data.message || 'Pengaturan AI Agent berhasil disimpan.', 'success');
+      } catch (err) {
+        showFeedback(err.message, 'error');
+      }
+    });
+
+    document.getElementById('agent-kb-upload-btn')?.addEventListener('click', async () => {
+      if (!accountId) return;
+      const fileInput = document.getElementById('agent-kb-file');
+      const file = fileInput?.files?.[0];
+      if (!file) {
+        showFeedback('Pilih file (.txt, .md, .pdf, .csv) terlebih dahulu.', 'error');
+        return;
+      }
+      const fd = new FormData();
+      fd.append('knowledgeFile', file);
+      try {
+        const res = await fetch('/dashboard/accounts/' + encodeURIComponent(accountId) + '/agent/knowledge', {
+          method: 'POST',
+          headers: { 'X-CSRF-Token': csrfToken },
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal mengunggah dokumen.');
+        fileInput.value = '';
+        renderKnowledgeFiles(data.files);
+        showFeedback('Dokumen knowledge base berhasil diunggah.', 'success');
+      } catch (err) {
+        showFeedback(err.message, 'error');
+      }
+    });
+
+    document.getElementById('agent-reset-all-btn')?.addEventListener('click', async () => {
+      if (!accountId) return;
+      try {
+        const res = await fetch('/dashboard/accounts/' + encodeURIComponent(accountId) + '/agent/sessions/reset-all', {
+          method: 'POST',
+          headers: { 'X-CSRF-Token': csrfToken },
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal mereset semua sesi.');
+        showFeedback(data.message, 'success');
+        setTimeout(() => window.location.reload(), 600);
+      } catch (err) {
+        showFeedback(err.message, 'error');
+      }
+    });
+
+    const appendLiveLog = (text, isError = false) => {
+      const logEl = document.getElementById('agent-live-log');
+      if (!logEl) return;
+      const line = document.createElement('div');
+      line.className = isError ? 'text-error' : 'text-base-content/80';
+      line.textContent = '[' + new Date().toLocaleTimeString('id-ID') + '] ' + text;
+      if (logEl.firstElementChild?.textContent?.includes('Menunggu event')) {
+        logEl.replaceChildren(line);
+      } else {
+        logEl.prepend(line);
+        while (logEl.children.length > 40) logEl.removeChild(logEl.lastChild);
+      }
+    };
+
+    document.querySelectorAll('.agent-session-form').forEach((form) => {
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const csrfInput = form.querySelector('input[name="_csrf"]');
+        const btn = form.querySelector('button[type="submit"]');
+        const actionType = form.dataset.sessionAction;
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch(form.action, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+              ...(csrfInput ? { 'CSRF-Token': csrfInput.value } : {}),
+            },
+            body: new URLSearchParams(new FormData(form)),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            showFeedback(data.error || 'Gagal memproses sesi AI Agent.', 'error');
+            return;
+          }
+          const card = form.closest('.agent-session-item');
+          const badge = card?.querySelector('.agent-session-badge');
+          if (badge) {
+            badge.className = 'agent-session-badge badge badge-xs badge-success';
+            badge.textContent = actionType === 'reset' ? 'Direset' : 'Aktif';
+          }
+          if (actionType === 'resume') form.remove();
+          else card?.querySelector('[data-session-action="resume"]')?.remove();
+          showFeedback(data.message || 'Sesi AI Agent diperbarui.', 'success');
+        } catch (_) {
+          showFeedback('Terjadi kesalahan jaringan.', 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      });
+    });
+
+    if (typeof socket !== 'undefined' && accountId) {
+      socket.on('agent:status', (d) => {
+        if (!d || String(d.accountId) !== String(accountId)) return;
+        const text = 'Live: ' + (d.status || 'idle');
+        const pillTop = document.getElementById('agent-live-pill');
+        const pillPanel = document.getElementById('agent-live-badge-panel');
+        if (pillTop) pillTop.textContent = text;
+        if (pillPanel) pillPanel.textContent = d.status || 'idle';
+        appendLiveLog('Status ' + (d.remoteJid || '') + ' -> ' + d.status);
+      });
+      socket.on('agent:tool_call', (d) => {
+        if (!d || String(d.accountId) !== String(accountId)) return;
+        appendLiveLog('Tool: ' + (d.title || 'tool') + ' (' + (d.status || 'running') + ')');
+      });
+      socket.on('agent:error', (d) => {
+        if (!d || String(d.accountId) !== String(accountId)) return;
+        appendLiveLog('ERROR: ' + (d.message || 'Unknown error'), true);
+      });
+    }
+  });
+</script>
+</body>
+</html>

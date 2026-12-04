@@ -14,6 +14,14 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'accountId',
         onDelete: 'CASCADE',
       });
+      WhatsAppAccount.hasOne(models.AgentConfig, {
+        foreignKey: 'whatsappAccountId',
+        onDelete: 'CASCADE',
+      });
+      WhatsAppAccount.hasMany(models.AgentSession, {
+        foreignKey: 'whatsappAccountId',
+        onDelete: 'CASCADE',
+      });
       // Kita tidak perlu asosiasi ke OutgoingMessage di sini
     }
   }

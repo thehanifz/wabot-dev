@@ -42,6 +42,31 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: false,
         allowNull: false,
       },
+      // ================== KOLOM AI AGENT (v4.2.0) ============
+      canUseAgent: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: false,
+        allowNull: false,
+      },
+      agentDailyLimit: {
+        type: DataTypes.INTEGER,
+        defaultValue: 100,
+        allowNull: false,
+      },
+      agentDailyUsed: {
+        type: DataTypes.INTEGER,
+        defaultValue: 0,
+        allowNull: false,
+      },
+      agentUsageResetAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+      allowedAgentProviders: {
+        type: DataTypes.JSON,
+        defaultValue: ['internal_acp'],
+        allowNull: false,
+      },
       // =======================================================
     },
     {

@@ -101,7 +101,8 @@ const sessionMiddleware = session({
     cookie: {
         httpOnly: true,
         sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
+        // Saat testing HTTP lokal (TestSprite tunnel localhost), cookie.secure memakai 'auto' hanya jika flag tes diaktifkan
+        secure: process.env.ALLOW_HTTP_LOCAL_TEST === 'true' ? 'auto' : process.env.NODE_ENV === 'production',
         maxAge: 24 * 60 * 60 * 1000
     },
 });
@@ -302,3 +303,20 @@ waitForDatabaseReady(sequelize).then(() => runMigrations(sequelize)).then(async 
 }).catch(err => {
     logger.error(err, '❌ Gagal sinkronisasi database:');
 });
+
+// === 10. GRACEFUL SHUTDOWN (v4.2.0) ===
+const gracefulShutdown = async (signal) => {
+    logger.info(`[Shutdown] Menerima ${signal}, membersihkan proses aktif...`);
+    try {
+        const agentProcessManager = require('./services/agent/agent-process.manager');
+        await agentProcessManager.killAll();
+    } catch (err) {
+        logger.error('[Shutdown] Gagal mematikan proses AI Agent:', err.message);
+    }
+    server.close(() => process.exit(0));
+    const forceTimer = setTimeout(() => process.exit(0), 5000);
+    if (typeof forceTimer.unref === 'function') forceTimer.unref();
+};
+
+process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));

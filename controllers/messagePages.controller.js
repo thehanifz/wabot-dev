@@ -2,11 +2,17 @@
 
 const multer = require('multer');
 const { Op } = require('sequelize');
-const { WhatsAppAccount, OutgoingMessage, Contact, sequelize } = require('../models');
+const { WhatsAppAccount, OutgoingMessage, Message, Contact, AgentConfig, AgentSession, sequelize } = require('../models');
 const BaileysService = require('../services/baileys.service');
+const agentProcessManager = require('../services/agent/agent-process.manager');
 const logger = require('../config/logger');
 const { resolveMany, lookupLabel } = require('../services/contact-resolver');
 const { escapeSqlLike } = require('../services/media-response.helper');
+const { getSafeRedirectTarget } = require('../services/url-validator.service');
+
+const expectsJson = (req) => Boolean(
+  req.xhr || (req.headers?.accept && String(req.headers.accept).includes('application/json'))
+);
 const { buildDeduplicatedContactWhere } = require('../services/contact.service');
 const {
   DEFAULT_MAX_SIZE_MB,
@@ -15,6 +21,7 @@ const {
 } = require('../services/media-upload.helper');
 const {
   MAX_BLAST_RECIPIENTS,
+  normalizeRecipientToJid,
   parseRecipientsInput,
   applyNameTemplate,
 } = require('../services/recipient.helper');
@@ -101,8 +108,25 @@ exports.getMessages = async (req, res, next) => {
       })
       : [];
 
+    const rawAgentSessions = accountIds.length > 0 && req.user?.canUseAgent
+      ? await AgentSession.findAll({
+        where: {
+          whatsappAccountId: { [Op.in]: filterAccountId !== '' ? [filterAccountId] : accountIds },
+          remoteJid: { [Op.ne]: '__account__' },
+        },
+        order: [['lastActiveAt', 'DESC']],
+        limit: 20,
+        raw: true,
+      })
+      : [];
+
+    const resolveTargets = [
+      ...outgoingMessages.map((m) => ({ jid: m.recipient, accountId: m.accountId })),
+      ...rawAgentSessions.map((s) => ({ jid: s.remoteJid, accountId: s.whatsappAccountId })),
+    ];
+
     const recipientLabels = await resolveMany(
-      outgoingMessages.map((m) => ({ jid: m.recipient, accountId: m.accountId })),
+      resolveTargets,
       req.user.id,
       (accountId) => BaileysService.getSocket(accountId)
     );
@@ -112,11 +136,28 @@ exports.getMessages = async (req, res, next) => {
       messageLabels.set(m.id, resolved || { label: m.recipient, title: m.recipient, raw: m.recipient });
     });
 
+    const nowMs = Date.now();
+    const accountNameById = new Map(userAccounts.map((a) => [a.id, a.name]));
+    const pausedKeys = new Set();
+    const agentSessions = rawAgentSessions.map((s) => {
+      const isPaused = Boolean(s.pausedUntil && new Date(s.pausedUntil).getTime() > nowMs);
+      if (isPaused) pausedKeys.add(`${s.whatsappAccountId}:${s.remoteJid}`);
+      const resolved = lookupLabel(recipientLabels, s.whatsappAccountId, s.remoteJid);
+      return {
+        ...s,
+        isPaused,
+        accountName: accountNameById.get(s.whatsappAccountId) || `Device #${s.whatsappAccountId}`,
+        label: resolved?.label || s.remoteJid,
+      };
+    });
+
     res.render('user-messages', {
       title: 'Messages',
       user: req.user,
       outgoingMessages,
       messageLabels,
+      agentSessions,
+      pausedKeys,
       userAccounts,
       kpiCounts,
       currentPage: page,
@@ -403,10 +444,16 @@ exports.retryMessage = async (req, res, next) => {
     }
 
     await msg.update({ status: 'pending', errorMessage: null });
+    if (req.xhr || req.headers.accept?.includes('application/json')) {
+      return res.json({ ok: true, id: msg.id, status: 'pending' });
+    }
     req.flash('success_msg', 'Pesan dimasukkan kembali ke antrean.');
     return res.redirect('/users/messages');
   } catch (err) {
     logger.error('[messagePages.retryMessage]', err);
+    if (req.xhr || req.headers.accept?.includes('application/json')) {
+      return res.status(500).json({ error: 'Gagal mengulang pesan.' });
+    }
     next(err);
   }
 };
@@ -415,6 +462,9 @@ exports.retryMessage = async (req, res, next) => {
 exports.cancelMessage = async (req, res, next) => {
   try {
     if (!/^\d+$/.test(String(req.params.id))) {
+      if (req.xhr || req.headers.accept?.includes('application/json')) {
+        return res.status(400).json({ error: 'ID pesan tidak valid.' });
+      }
       req.flash('error_msg', 'ID pesan tidak valid.');
       return res.redirect('/users/messages');
     }
@@ -429,19 +479,464 @@ exports.cancelMessage = async (req, res, next) => {
       where: { id: parseInt(req.params.id, 10), accountId: { [Op.in]: accountIds } },
     });
     if (!msg) {
+      if (req.xhr || req.headers.accept?.includes('application/json')) {
+        return res.status(404).json({ error: 'Pesan tidak ditemukan.' });
+      }
       req.flash('error_msg', 'Pesan tidak ditemukan.');
       return res.redirect('/users/messages');
     }
     if (msg.status !== 'pending') {
+      if (req.xhr || req.headers.accept?.includes('application/json')) {
+        return res.status(400).json({ error: 'Hanya pesan berstatus Pending yang dapat dibatalkan.' });
+      }
       req.flash('error_msg', 'Hanya pesan berstatus Pending yang dapat dibatalkan.');
       return res.redirect('/users/messages');
     }
 
     await msg.destroy();
+    if (req.xhr || req.headers.accept?.includes('application/json')) {
+      return res.json({ ok: true, id: msg.id });
+    }
     req.flash('success_msg', 'Antrean pesan dibatalkan.');
     return res.redirect('/users/messages');
   } catch (err) {
     logger.error('[messagePages.cancelMessage]', err);
+    if (req.xhr || req.headers.accept?.includes('application/json')) {
+      return res.status(500).json({ error: 'Gagal membatalkan pesan.' });
+    }
+    next(err);
+  }
+};
+
+// ─── GET /users/messages/chats?account=&q= (Daftar percakapan ala WA Web) ─────
+exports.getChatsJson = async (req, res) => {
+  try {
+    const userAccounts = await WhatsAppAccount.findAll({
+      where: { userId: req.user.id },
+      attributes: ['id', 'name', 'status', 'allowMedia', 'maxFileSize', 'allowedMimeTypes'],
+      order: [['createdAt', 'ASC']],
+      raw: true,
+    });
+    const accountIds = userAccounts.map((a) => a.id);
+    if (accountIds.length === 0) {
+      return res.json({ chats: [] });
+    }
+
+    const rawAccount = typeof req.query.account === 'string' ? req.query.account.trim() : '';
+    const parsedAcc = /^\d+$/.test(rawAccount) ? parseInt(rawAccount, 10) : null;
+    const targetIds = parsedAcc && accountIds.includes(parsedAcc) ? [parsedAcc] : accountIds;
+    const q = (typeof req.query.q === 'string' ? req.query.q : '').trim().toLowerCase();
+
+    const [recentMsgs, recentQueue, pausedSessions] = await Promise.all([
+      Message.findAll({
+        where: { accountId: { [Op.in]: targetIds } },
+        attributes: ['id', 'accountId', 'direction', 'from', 'to', 'content', 'type', 'status', 'mediaUrl', 'timestamp', 'createdAt'],
+        order: [['timestamp', 'DESC']],
+        limit: 400,
+        raw: true,
+      }),
+      OutgoingMessage.findAll({
+        where: { accountId: { [Op.in]: targetIds } },
+        attributes: ['id', 'accountId', 'recipient', 'payload', 'status', 'errorMessage', 'createdAt'],
+        order: [['createdAt', 'DESC']],
+        limit: 200,
+        raw: true,
+      }),
+      AgentSession.findAll({
+        where: {
+          whatsappAccountId: { [Op.in]: targetIds },
+          pausedUntil: { [Op.gt]: new Date() },
+        },
+        attributes: ['whatsappAccountId', 'remoteJid'],
+        raw: true,
+      }),
+    ]);
+
+    const pausedSet = new Set(pausedSessions.map((s) => `${s.whatsappAccountId}:${s.remoteJid}`));
+    const accountMap = new Map(userAccounts.map((a) => [a.id, a]));
+    const chatMap = new Map();
+
+    const ensureChat = (accountId, jid) => {
+      const key = `${accountId}:${jid}`;
+      if (!chatMap.has(key)) {
+        const acc = accountMap.get(accountId);
+        chatMap.set(key, {
+          key,
+          accountId,
+          accountName: acc?.name || `Device #${accountId}`,
+          jid,
+          lastText: '',
+          lastTime: 0,
+          lastDirection: 'incoming',
+          lastStatus: null,
+          pendingCount: 0,
+          failedCount: 0,
+          isPaused: pausedSet.has(key),
+        });
+      }
+      return chatMap.get(key);
+    };
+
+    for (const m of recentMsgs) {
+      const peerJid = m.direction === 'incoming' ? m.from : m.to;
+      if (!peerJid || peerJid === 'status@broadcast' || peerJid === '__account__') continue;
+      const entry = ensureChat(m.accountId, peerJid);
+      const ts = new Date(m.timestamp || m.createdAt).getTime();
+      if (ts >= entry.lastTime) {
+        entry.lastTime = ts;
+        entry.lastDirection = m.direction;
+        entry.lastStatus = m.status;
+        entry.lastText = m.content || (m.mediaUrl ? `[${m.type || 'Media'}]` : '—');
+      }
+    }
+
+    for (const qm of recentQueue) {
+      const peerJid = qm.recipient;
+      if (!peerJid || peerJid === 'status@broadcast') continue;
+      const entry = ensureChat(qm.accountId, peerJid);
+      if (qm.status === 'pending') entry.pendingCount += 1;
+      if (qm.status === 'failed') entry.failedCount += 1;
+
+      if (qm.status !== 'sent') {
+        const ts = new Date(qm.createdAt).getTime();
+        let parsedPayload = {};
+        try {
+          parsedPayload = typeof qm.payload === 'string' ? JSON.parse(qm.payload) : (qm.payload || {});
+        } catch (_) { }
+        if (ts >= entry.lastTime) {
+          entry.lastTime = ts;
+          entry.lastDirection = 'outgoing';
+          entry.lastStatus = qm.status;
+          entry.lastText = parsedPayload.text || (parsedPayload.media ? `[${parsedPayload.media.type || 'Media'}]` : '—');
+        }
+      }
+    }
+
+    const rawChats = Array.from(chatMap.values());
+    const labels = await resolveMany(
+      rawChats.map((c) => ({ jid: c.jid, accountId: c.accountId })),
+      req.user.id,
+      (aid) => BaileysService.getSocket(aid)
+    );
+
+    const enriched = rawChats
+      .map((c) => {
+        const resolved = lookupLabel(labels, c.accountId, c.jid);
+        return {
+          ...c,
+          label: resolved?.label || c.jid,
+          phone: resolved?.phone || null,
+          lastIso: c.lastTime ? new Date(c.lastTime).toISOString() : null,
+        };
+      })
+      .filter((c) => {
+        if (!q) return true;
+        return (
+          (c.label && c.label.toLowerCase().includes(q)) ||
+          (c.jid && c.jid.toLowerCase().includes(q)) ||
+          (c.phone && c.phone.toLowerCase().includes(q)) ||
+          (c.lastText && c.lastText.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => b.lastTime - a.lastTime)
+      .slice(0, 100);
+
+    return res.json({ chats: enriched });
+  } catch (err) {
+    logger.error('[messagePages.getChatsJson]', err);
+    return res.status(500).json({ error: 'Gagal memuat daftar percakapan.' });
+  }
+};
+
+// ─── GET /users/messages/thread?account=<id>&jid=<jid> ───────────────────────
+exports.getChatThreadJson = async (req, res) => {
+  try {
+    const rawAcc = typeof req.query.account === 'string' ? req.query.account.trim() : '';
+    const jid = typeof req.query.jid === 'string' ? req.query.jid.trim() : '';
+    if (!/^\d+$/.test(rawAcc) || !jid) {
+      return res.status(400).json({ error: 'Parameter percakapan tidak valid.' });
+    }
+
+    const account = await WhatsAppAccount.findOne({
+      where: { id: parseInt(rawAcc, 10), userId: req.user.id },
+      attributes: ['id', 'name', 'status', 'allowMedia', 'maxFileSize', 'allowedMimeTypes'],
+    });
+    if (!account) {
+      return res.status(404).json({ error: 'Perangkat tidak ditemukan.' });
+    }
+
+    const [msgRows, queueRows, agentSess, contactRow] = await Promise.all([
+      Message.findAll({
+        where: {
+          accountId: account.id,
+          [Op.or]: [
+            { direction: 'incoming', from: jid },
+            { direction: 'outgoing', to: jid },
+          ],
+        },
+        order: [['timestamp', 'DESC']],
+        limit: 100,
+        raw: true,
+      }),
+      OutgoingMessage.findAll({
+        where: {
+          accountId: account.id,
+          recipient: jid,
+          status: { [Op.in]: ['pending', 'failed'] },
+        },
+        order: [['createdAt', 'ASC']],
+        limit: 40,
+        raw: true,
+      }),
+      AgentSession.findOne({
+        where: { whatsappAccountId: account.id, remoteJid: jid },
+        attributes: ['pausedUntil'],
+        raw: true,
+      }),
+      Contact.findOne({
+        where: { accountId: account.id, jid },
+        attributes: ['name', 'phone', 'type'],
+        raw: true,
+      }),
+    ]);
+
+    const labels = await resolveMany([{ jid, accountId: account.id }], req.user.id, (aid) => BaileysService.getSocket(aid));
+    const resolved = lookupLabel(labels, account.id, jid);
+    const isPaused = Boolean(agentSess?.pausedUntil && new Date(agentSess.pausedUntil) > new Date());
+
+    const msgItems = msgRows.reverse().map((m) => ({
+      source: 'message',
+      id: m.id,
+      messageId: m.messageId,
+      direction: m.direction,
+      text: m.content || '',
+      mediaUrl: m.mediaUrl || null,
+      mediaOriginalName: m.mediaOriginalName || null,
+      mediaType: m.type || 'text',
+      status: m.status || (m.direction === 'incoming' ? 'received' : 'sent'),
+      errorMessage: null,
+      timestamp: new Date(m.timestamp || m.createdAt).toISOString(),
+      senderName: m.senderName || null,
+    }));
+
+    const queueItems = queueRows.map((q) => {
+      let parsed = {};
+      try {
+        parsed = typeof q.payload === 'string' ? JSON.parse(q.payload) : (q.payload || {});
+      } catch (_) { }
+      return {
+        source: 'queue',
+        id: q.id,
+        messageId: null,
+        direction: 'outgoing',
+        text: parsed.text || parsed.message || '',
+        mediaUrl: null,
+        mediaOriginalName: parsed.media?.fileName || null,
+        mediaType: parsed.media ? (parsed.media.type || 'media') : 'text',
+        status: q.status,
+        errorMessage: q.errorMessage || null,
+        timestamp: new Date(q.createdAt).toISOString(),
+        senderName: null,
+      };
+    });
+
+    const items = [...msgItems, ...queueItems].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+
+    return res.json({
+      account: {
+        id: account.id,
+        name: account.name,
+        status: account.status,
+        allowMedia: account.allowMedia,
+        maxFileSize: account.maxFileSize || DEFAULT_MAX_SIZE_MB,
+        allowedMimeTypes: (account.allowedMimeTypes && account.allowedMimeTypes.length > 0)
+          ? account.allowedMimeTypes
+          : DEFAULT_ALLOWED_MIMETYPES,
+      },
+      contact: {
+        jid,
+        label: contactRow?.name || resolved?.label || jid,
+        phone: contactRow?.phone || resolved?.phone || null,
+        type: contactRow?.type || (jid.endsWith('@g.us') ? 'group' : 'contact'),
+        isPaused,
+      },
+      items,
+    });
+  } catch (err) {
+    logger.error('[messagePages.getChatThreadJson]', err);
+    return res.status(500).json({ error: 'Gagal memuat riwayat percakapan.' });
+  }
+};
+
+// ─── POST /users/messages/send-chat (Kirim pesan cepat dari UI Chat WA Web) ──
+exports.sendQuickChatMessage = (req, res) => {
+  webMediaUpload(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      const msg = uploadErr.code === 'LIMIT_FILE_SIZE'
+        ? 'Ukuran file melebihi batas unggahan sistem.'
+        : 'Gagal memproses file lampiran.';
+      return res.status(400).json({ error: msg });
+    }
+
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const rawAccountId = typeof body.accountId === 'string' ? body.accountId.trim() : '';
+      const rawRecipient = typeof body.recipient === 'string' ? body.recipient.trim() : '';
+
+      if (!/^\d+$/.test(rawAccountId)) {
+        return res.status(400).json({ error: 'ID perangkat tidak valid.' });
+      }
+      const recipient = normalizeRecipientToJid(rawRecipient);
+      if (!recipient) {
+        return res.status(400).json({ error: 'Nomor atau JID tujuan tidak valid.' });
+      }
+
+      const account = await WhatsAppAccount.findOne({
+        where: { id: parseInt(rawAccountId, 10), userId: req.user.id },
+      });
+      if (!account) {
+        return res.status(404).json({ error: 'Perangkat tidak ditemukan.' });
+      }
+
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      const file = req.file || null;
+      if (!text && !file) {
+        return res.status(400).json({ error: 'Isi pesan atau lampiran wajib diisi.' });
+      }
+
+      let mediaPayload = null;
+      if (file) {
+        const validation = await validateUploadedMediaForAccount(account, file);
+        if (!validation.ok) {
+          return res.status(validation.status || 400).json({ error: validation.error });
+        }
+        mediaPayload = {
+          data: file.buffer.toString('base64'),
+          mimetype: validation.actualMimeType,
+          fileName: file.originalname || 'attachment',
+          type: validation.mediaType,
+        };
+      }
+
+      const created = await OutgoingMessage.create({
+        accountId: account.id,
+        recipient,
+        payload: { text: text || null, media: mediaPayload },
+        status: 'pending',
+      });
+
+      return res.status(201).json({
+        ok: true,
+        item: {
+          source: 'queue',
+          id: created.id,
+          messageId: null,
+          direction: 'outgoing',
+          text: text || '',
+          mediaUrl: null,
+          mediaOriginalName: mediaPayload?.fileName || null,
+          mediaType: mediaPayload ? (mediaPayload.type || 'media') : 'text',
+          status: 'pending',
+          errorMessage: null,
+          timestamp: new Date(created.createdAt).toISOString(),
+        },
+      });
+    } catch (err) {
+      logger.error('[messagePages.sendQuickChatMessage]', err);
+      return res.status(500).json({ error: 'Gagal menjadwalkan pesan.' });
+    }
+  });
+};
+
+// ─── POST /users/messages/agent/resume (Human Takeover -> Resume Bot) ────────
+exports.resumeAgentSession = async (req, res, next) => {
+  const redirectTarget = getSafeRedirectTarget(req.get('Referrer'), '/users/agents');
+  const isJson = expectsJson(req);
+  try {
+    if (!req.user?.canUseAgent) {
+      if (isJson) return res.status(403).json({ ok: false, error: 'Akses AI Agent belum diaktifkan untuk akun Anda.' });
+      return res.status(403).send('<h1>403 - Forbidden</h1><p>Akses AI Agent belum diaktifkan untuk akun Anda.</p>');
+    }
+    const rawAccountId = String(req.body?.accountId || '').trim();
+    const remoteJid = String(req.body?.remoteJid || '').trim();
+    if (!/^\d+$/.test(rawAccountId) || !remoteJid) {
+      if (isJson) return res.status(400).json({ ok: false, error: 'Parameter sesi AI Agent tidak valid.' });
+      req.flash('error_msg', 'Parameter sesi AI Agent tidak valid.');
+      return res.redirect(redirectTarget);
+    }
+
+    const account = await WhatsAppAccount.findOne({
+      where: { id: parseInt(rawAccountId, 10), userId: req.user.id },
+      attributes: ['id', 'name'],
+    });
+    if (!account) {
+      if (isJson) return res.status(404).json({ ok: false, error: 'Device tidak ditemukan.' });
+      req.flash('error_msg', 'Device tidak ditemukan.');
+      return res.redirect(redirectTarget);
+    }
+
+    await AgentSession.update(
+      { pausedUntil: null },
+      { where: { whatsappAccountId: account.id, remoteJid } }
+    );
+    const msg = `Bot AI untuk ${remoteJid} pada "${account.name}" diaktifkan kembali.`;
+    if (isJson) return res.json({ ok: true, accountId: account.id, remoteJid, message: msg });
+    req.flash('success_msg', msg);
+    return res.redirect(redirectTarget);
+  } catch (err) {
+    logger.error('[messagePages.resumeAgentSession]', err);
+    if (isJson) return res.status(500).json({ ok: false, error: 'Gagal mengaktifkan kembali bot AI.' });
+    next(err);
+  }
+};
+
+// ─── POST /users/messages/agent/reset (Reset Memori Sesi AI Agent) ────────────
+exports.resetAgentSession = async (req, res, next) => {
+  const redirectTarget = getSafeRedirectTarget(req.get('Referrer'), '/users/agents');
+  const isJson = expectsJson(req);
+  try {
+    if (!req.user?.canUseAgent) {
+      if (isJson) return res.status(403).json({ ok: false, error: 'Akses AI Agent belum diaktifkan untuk akun Anda.' });
+      return res.status(403).send('<h1>403 - Forbidden</h1><p>Akses AI Agent belum diaktifkan untuk akun Anda.</p>');
+    }
+    const rawAccountId = String(req.body?.accountId || '').trim();
+    const remoteJid = String(req.body?.remoteJid || '').trim();
+    if (!/^\d+$/.test(rawAccountId) || !remoteJid) {
+      if (isJson) return res.status(400).json({ ok: false, error: 'Parameter sesi AI Agent tidak valid.' });
+      req.flash('error_msg', 'Parameter sesi AI Agent tidak valid.');
+      return res.redirect(redirectTarget);
+    }
+
+    const account = await WhatsAppAccount.findOne({
+      where: { id: parseInt(rawAccountId, 10), userId: req.user.id },
+      attributes: ['id', 'name'],
+    });
+    if (!account) {
+      if (isJson) return res.status(404).json({ ok: false, error: 'Device tidak ditemukan.' });
+      req.flash('error_msg', 'Device tidak ditemukan.');
+      return res.redirect(redirectTarget);
+    }
+
+    const config = await AgentConfig.findOne({
+      where: { whatsappAccountId: account.id },
+      attributes: ['sessionMode'],
+      raw: true,
+    });
+    const targets = config?.sessionMode === 'per_account' ? [remoteJid, '__account__'] : [remoteJid];
+
+    await AgentSession.update(
+      { acpSessionId: null, pausedUntil: null },
+      { where: { whatsappAccountId: account.id, remoteJid: { [Op.in]: targets } } }
+    );
+    await agentProcessManager.killByAccountId(account.id);
+
+    const msg = `Memori percakapan AI Agent untuk ${remoteJid} telah direset.`;
+    if (isJson) return res.json({ ok: true, accountId: account.id, remoteJid, message: msg });
+    req.flash('success_msg', msg);
+    return res.redirect(redirectTarget);
+  } catch (err) {
+    logger.error('[messagePages.resetAgentSession]', err);
+    if (isJson) return res.status(500).json({ ok: false, error: 'Gagal mereset memori sesi AI Agent.' });
     next(err);
   }
 };

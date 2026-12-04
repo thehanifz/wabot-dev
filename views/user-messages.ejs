@@ -6,191 +6,317 @@
   <input id="app-drawer" type="checkbox" class="drawer-toggle" />
   <div class="drawer-content flex flex-col min-h-screen">
     <%- include('partials/nav/topbar-app') %>
-    <main class="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6">
+    <main class="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-5">
       <%- include('partials/core/flash-alert') %>
       <%- include('partials/core/page-header', {
         pageTitle: 'Messages',
-        pageSubtitle: 'Kirim pesan tunggal / blast dari web dan pantau riwayat pesan keluar.',
+        pageSubtitle: 'Percakapan WhatsApp Web real-time dan pengiriman pesan massal (Blast).',
         pageAction: userAccounts && userAccounts.length > 0
-          ? '<button type="button" id="open-compose-btn" class="btn btn-primary btn-sm gap-2"><i data-lucide="send" class="w-4 h-4"></i>New Message</button>'
-          : '<a href="/users/devices/new" class="btn btn-primary btn-sm gap-2"><i data-lucide="plus" class="w-4 h-4"></i>Tambah Device</a>'
+          ? '<button type="button" id="open-compose-btn" class="btn btn-primary btn-sm gap-2"><i data-lucide="send" class="w-4 h-4"></i>New Message / Blast</button>'
+          : '<a href="/users/devices/new" class="btn btn-primary btn-sm gap-2"><i data-lucide="plus" class="w-4 h-4"></i>Tambah Perangkat</a>'
       }) %>
 
-      <!-- KPI Ringkas -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-        <div class="card bg-base-100 border border-base-300/70 shadow-sm">
-          <div class="card-body p-3.5">
-            <span class="text-xs text-base-content/50">Total Pesan</span>
-            <span id="kpi-total" class="text-xl font-bold text-base-content"><%= kpiCounts.total %></span>
-          </div>
+      <!-- Bar Mode Tampilan (Chat WA Web vs Antrean & KPI) -->
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div role="tablist" class="tabs tabs-boxed bg-base-100 border border-base-300/70 p-1">
+          <button type="button" role="tab" id="view-tab-chat" class="tab tab-sm tab-active gap-1.5 font-medium">
+            <i data-lucide="messages-square" class="w-3.5 h-3.5"></i>Chat WhatsApp Web
+          </button>
+          <button type="button" role="tab" id="view-tab-queue" class="tab tab-sm gap-1.5 font-medium">
+            <i data-lucide="list-checks" class="w-3.5 h-3.5"></i>Antrean &amp; Blast
+            <% if (kpiCounts.pending > 0 || kpiCounts.failed > 0) { %>
+            <span class="badge badge-xs <%= kpiCounts.failed > 0 ? 'badge-error' : 'badge-warning' %>"><%= kpiCounts.pending + kpiCounts.failed %></span>
+            <% } %>
+          </button>
         </div>
-        <div class="card bg-base-100 border border-base-300/70 shadow-sm">
-          <div class="card-body p-3.5">
-            <span class="text-xs text-base-content/50">Terkirim (Sent)</span>
-            <span id="kpi-sent" class="text-xl font-bold text-success"><%= kpiCounts.sent %></span>
-          </div>
-        </div>
-        <div class="card bg-base-100 border border-base-300/70 shadow-sm">
-          <div class="card-body p-3.5">
-            <span class="text-xs text-base-content/50">Antrean (Pending)</span>
-            <span id="kpi-pending" class="text-xl font-bold text-warning"><%= kpiCounts.pending %></span>
-          </div>
-        </div>
-        <div class="card bg-base-100 border border-base-300/70 shadow-sm">
-          <div class="card-body p-3.5">
-            <span class="text-xs text-base-content/50">Gagal (Failed)</span>
-            <span id="kpi-failed" class="text-xl font-bold text-error"><%= kpiCounts.failed %></span>
-          </div>
+
+        <div class="flex items-center gap-2 text-xs text-base-content/60">
+          <span>Terkirim: <strong id="kpi-sent-mini" class="text-success"><%= kpiCounts.sent %></strong></span>
+          <span>•</span>
+          <span>Antrean: <strong id="kpi-pending-mini" class="text-warning"><%= kpiCounts.pending %></strong></span>
+          <span>•</span>
+          <span>Gagal: <strong id="kpi-failed-mini" class="text-error"><%= kpiCounts.failed %></strong></span>
         </div>
       </div>
 
-      <div class="card bg-base-100 border border-base-300/70 shadow-sm">
-        <div class="card-body p-5">
-          <!-- Filter & Search -->
-          <div class="flex flex-col sm:flex-row gap-3 mb-5">
-            <form method="GET" action="/users/messages" class="flex gap-2 flex-wrap">
-              <input type="text" name="q" value="<%= filterQ %>" placeholder="Cari tujuan / isi pesan…" class="input input-sm input-bordered w-56">
-              <select name="status" class="select select-sm select-bordered" onchange="this.form.submit()">
-                <option value="" <%= filterStatus === '' ? 'selected' : '' %>>Semua Status</option>
-                <option value="sent"    <%= filterStatus === 'sent'    ? 'selected' : '' %>>Sent</option>
-                <option value="pending" <%= filterStatus === 'pending' ? 'selected' : '' %>>Pending</option>
-                <option value="failed"  <%= filterStatus === 'failed'  ? 'selected' : '' %>>Failed</option>
-              </select>
-              <select name="account" class="select select-sm select-bordered" onchange="this.form.submit()">
-                <option value="" <%= filterAccountId === '' ? 'selected' : '' %>>Semua Device</option>
+      <!-- ═══ PANEL 1: CHAT ALA WHATSAPP WEB (2 PANEL) ═══ -->
+      <section id="panel-chat-view" class="card bg-base-100 border border-base-300/70 shadow-sm overflow-hidden h-[calc(100vh-235px)] min-h-[540px]">
+        <div class="flex h-full min-h-0">
+          <!-- Sidebar Daftar Percakapan (Kiri) -->
+          <aside id="chat-sidebar-pane" class="w-full md:w-80 lg:w-96 border-r border-base-300/70 flex flex-col min-h-0 bg-base-100">
+            <div class="p-3 border-b border-base-200 space-y-2">
+              <% if (userAccounts && userAccounts.length > 1) { %>
+              <select id="chat-account-filter" class="select select-xs select-bordered w-full font-medium" aria-label="Filter Perangkat Chat">
+                <option value="" <%= filterAccountId === '' ? 'selected' : '' %>>Semua Perangkat</option>
                 <% userAccounts.forEach(acc => { %>
-                <option value="<%= acc.id %>" <%= String(filterAccountId) === String(acc.id) ? 'selected' : '' %>><%= acc.name %></option>
+                <option value="<%= acc.id %>" <%= String(filterAccountId) === String(acc.id) ? 'selected' : '' %>>
+                  <%= acc.name %> (<%= acc.status === 'connected' ? 'Terhubung' : acc.status %>)
+                </option>
                 <% }) %>
               </select>
-              <button type="submit" class="btn btn-sm btn-ghost">Filter</button>
-            </form>
-            <div class="ml-auto text-xs text-base-content/50 self-center">
-              <%= totalCount %> pesan ditemukan
+              <% } else { %>
+              <input type="hidden" id="chat-account-filter" value="<%= userAccounts && userAccounts[0] ? userAccounts[0].id : '' %>">
+              <% } %>
+              <div class="relative">
+                <input type="text" id="chat-search-input" placeholder="Cari nama, nomor, atau isi chat…"
+                       class="input input-sm input-bordered w-full pl-8 text-xs">
+                <i data-lucide="search" class="w-3.5 h-3.5 text-base-content/40 absolute left-2.5 top-2.5"></i>
+              </div>
+            </div>
+
+            <div id="chat-list" class="flex-1 overflow-y-auto divide-y divide-base-200/70">
+              <div class="p-6 text-center text-xs text-base-content/40">Memuat daftar percakapan…</div>
+            </div>
+          </aside>
+
+          <!-- Ruang Obrolan (Kanan) -->
+          <div id="chat-thread-pane" class="hidden md:flex flex-1 flex-col min-h-0 bg-base-200/50">
+            <!-- Placeholder Saat Belum Memilih Chat -->
+            <div id="chat-empty-state" class="flex-1 flex flex-col items-center justify-center p-8 text-center">
+              <div class="bg-base-100 border border-base-300/70 rounded-full p-4 mb-3 shadow-sm">
+                <i data-lucide="message-circle" class="w-8 h-8 text-primary"></i>
+              </div>
+              <h3 class="font-semibold text-base text-base-content">WA-Bot Web Chat</h3>
+              <p class="text-xs text-base-content/55 max-w-sm mt-1">
+                Pilih percakapan dari panel sebelah kiri untuk membaca riwayat pesan dan membalas langsung, atau klik <strong>New Message / Blast</strong> di kanan atas.
+              </p>
+              <div class="mt-4 flex flex-wrap justify-center gap-3 text-[11px] text-base-content/55">
+                <span class="inline-flex items-center gap-1">⏱️ Antrean</span>
+                <span class="inline-flex items-center gap-1">✓ Terkirim (1)</span>
+                <span class="inline-flex items-center gap-1">✓✓ Sampai (2)</span>
+                <span class="inline-flex items-center gap-1 text-sky-600 font-medium">✓✓ Dibaca (2 Biru)</span>
+              </div>
+            </div>
+
+            <!-- Percakapan Aktif -->
+            <div id="chat-active-view" class="hidden flex-1 flex flex-col min-h-0">
+              <!-- Header Chat -->
+              <div class="px-4 py-2.5 bg-base-100 border-b border-base-300/70 flex items-center gap-3 shrink-0">
+                <button type="button" id="chat-back-btn" class="btn btn-ghost btn-xs md:hidden" aria-label="Kembali ke daftar chat">
+                  <i data-lucide="arrow-left" class="w-4 h-4"></i>
+                </button>
+                <div class="avatar placeholder shrink-0">
+                  <div class="bg-primary/15 text-primary rounded-full w-9">
+                    <span id="chat-peer-avatar" class="text-sm font-bold">?</span>
+                  </div>
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <h4 id="chat-peer-name" class="font-semibold text-sm text-base-content truncate">—</h4>
+                    <span id="chat-paused-pill" class="badge badge-warning badge-xs hidden">Bot Dijeda</span>
+                  </div>
+                  <p id="chat-peer-meta" class="text-[11px] text-base-content/50 font-mono truncate">—</p>
+                </div>
+                <span id="chat-device-pill" class="badge badge-ghost badge-xs shrink-0 hidden sm:inline-flex">—</span>
+              </div>
+
+              <!-- Area Bubble Pesan -->
+              <div id="chat-messages-scroll" class="flex-1 overflow-y-auto p-4 space-y-2.5"></div>
+
+              <!-- Error Toast Kecil di Atas Input -->
+              <div id="quick-chat-error" class="mx-3 mb-1 px-3 py-1.5 rounded-lg bg-error/10 text-error text-xs hidden"></div>
+
+              <!-- Lampiran File Terpilih Preview -->
+              <div id="quick-chat-file-bar" class="mx-3 mb-1 px-3 py-1.5 rounded-lg bg-base-100 border border-base-300 flex items-center justify-between text-xs hidden">
+                <span id="quick-chat-file-name" class="font-mono truncate"></span>
+                <button type="button" id="quick-chat-file-clear" class="btn btn-ghost btn-xs text-error">✕</button>
+              </div>
+
+              <!-- Composer Input Bawah -->
+              <form id="quick-chat-form" class="p-3 bg-base-100 border-t border-base-300/70 flex items-end gap-2 shrink-0">
+                <input type="file" id="quick-chat-file" class="hidden">
+                <button type="button" id="quick-chat-attach-btn" class="btn btn-ghost btn-sm btn-square hidden" title="Lampirkan Media" aria-label="Lampirkan Media">
+                  <i data-lucide="paperclip" class="w-4 h-4"></i>
+                </button>
+                <textarea id="quick-chat-text" rows="1" placeholder="Ketik pesan… (Enter untuk kirim, Shift+Enter baris baru)"
+                          class="textarea textarea-bordered textarea-sm flex-1 resize-none leading-snug max-h-28 text-sm"></textarea>
+                <button type="submit" id="quick-chat-send-btn" class="btn btn-primary btn-sm gap-1.5 shrink-0">
+                  <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                  <span class="hidden sm:inline">Kirim</span>
+                </button>
+              </form>
             </div>
           </div>
+        </div>
+      </section>
 
-          <% if (outgoingMessages && outgoingMessages.length > 0) { %>
-          <div class="overflow-x-auto">
-            <table class="table table-sm">
-              <thead>
-                <tr class="text-xs text-base-content/50">
-                  <th>Tujuan</th>
-                  <th>Pesan</th>
-                  <th>Device</th>
-                  <th>Waktu</th>
-                  <th>Status</th>
-                  <th class="text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                <% outgoingMessages.forEach(msg => { %>
-                <% const payload = msg.payload || {}; %>
-                <% const textBody = payload.text || payload.message || ''; %>
-                <% const hasMedia = Boolean(payload.media); %>
-                <% const preview = textBody || (hasMedia ? '[Media]' : '—'); %>
-                <% const _lbl = (typeof messageLabels !== 'undefined' && messageLabels.get(msg.id)) || { label: msg.recipient, title: msg.recipient }; %>
-                <tr class="hover:bg-base-50" data-msg-id="<%= msg.id %>" data-msg-status="<%= msg.status %>" data-account-id="<%= msg.accountId %>">
-                  <td class="text-xs text-base-content/80 max-w-[180px] truncate" title="<%= _lbl.title || msg.recipient %>"><%= _lbl.label || msg.recipient %></td>
-                  <td class="text-sm max-w-xs">
-                    <div class="flex items-center gap-1.5">
-                      <% if (hasMedia) { %>
-                      <span class="badge badge-info badge-xs shrink-0"><%= payload.media.type || 'media' %></span>
-                      <% } %>
-                      <span class="truncate block" title="<%= preview %>"><%= String(preview).substring(0, 60) %><%= String(preview).length > 60 ? '…' : '' %></span>
-                    </div>
-                  </td>
-                  <td class="text-xs text-base-content/60">
-                    <%= msg.WhatsAppAccount ? msg.WhatsAppAccount.name : '—' %>
-                  </td>
-                  <td class="text-xs text-base-content/50 whitespace-nowrap">
-                    <%= new Date(msg.createdAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) %>
-                  </td>
-                  <td class="msg-status-cell">
-                    <% if (msg.status === 'sent') { %>
-                    <span class="badge badge-success badge-sm">Sent</span>
-                    <% } else if (msg.status === 'failed') { %>
-                    <span class="badge badge-error badge-sm" title="<%= msg.errorMessage || '' %>">Failed</span>
-                    <% } else { %>
-                    <span class="badge badge-warning badge-sm">Pending</span>
-                    <% } %>
-                  </td>
-                  <td class="text-right whitespace-nowrap">
-                    <div class="inline-flex items-center gap-1 msg-actions-wrap">
-                      <button type="button"
-                        class="btn btn-ghost btn-xs detail-msg-btn"
-                        data-recipient="<%= _lbl.label || msg.recipient %>"
-                        data-jid="<%= msg.recipient %>"
-                        data-device="<%= msg.WhatsAppAccount ? msg.WhatsAppAccount.name : '—' %>"
-                        data-status="<%= msg.status %>"
-                        data-time="<%= new Date(msg.createdAt).toLocaleString('id-ID') %>"
-                        data-text="<%= textBody %>"
-                        data-media="<%= hasMedia ? (payload.media.fileName || payload.media.mimetype || payload.media.type || 'Media') : '' %>"
-                        data-error="<%= msg.errorMessage || '' %>">
-                        Detail
-                      </button>
-                      <% if (msg.status === 'failed') { %>
-                      <form method="POST" action="/users/messages/<%= msg.id %>/retry" class="inline msg-action-form">
-                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                        <button type="submit" class="btn btn-xs btn-outline btn-warning">Retry</button>
-                      </form>
-                      <% } else if (msg.status === 'pending') { %>
-                      <form method="POST" action="/users/messages/<%= msg.id %>/cancel" class="inline msg-action-form">
-                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                        <button type="submit" class="btn btn-xs btn-ghost text-error">Batal</button>
-                      </form>
-                      <% } %>
-                    </div>
-                  </td>
-                </tr>
-                <% }) %>
-              </tbody>
-            </table>
+      <!-- ═══ PANEL 2: ANTREAN, KPI & TABEL RIWAYAT (OPSIONAL) ═══ -->
+      <section id="panel-queue-view" class="hidden space-y-5">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+            <div class="card-body p-3.5">
+              <span class="text-xs text-base-content/50">Total Antrean</span>
+              <span id="kpi-total" class="text-xl font-bold text-base-content"><%= kpiCounts.total %></span>
+            </div>
           </div>
+          <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+            <div class="card-body p-3.5">
+              <span class="text-xs text-base-content/50">Terkirim (Sent)</span>
+              <span id="kpi-sent" class="text-xl font-bold text-success"><%= kpiCounts.sent %></span>
+            </div>
+          </div>
+          <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+            <div class="card-body p-3.5">
+              <span class="text-xs text-base-content/50">Antrean (Pending)</span>
+              <span id="kpi-pending" class="text-xl font-bold text-warning"><%= kpiCounts.pending %></span>
+            </div>
+          </div>
+          <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+            <div class="card-body p-3.5">
+              <span class="text-xs text-base-content/50">Gagal (Failed)</span>
+              <span id="kpi-failed" class="text-xl font-bold text-error"><%= kpiCounts.failed %></span>
+            </div>
+          </div>
+        </div>
 
-          <!-- Pagination -->
-          <% if (totalCount > 0) { %>
-          <div class="mt-5 flex flex-col gap-3 border-t border-base-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <p class="text-xs text-base-content/55">
-              Menampilkan <span class="font-semibold text-base-content/75"><%= (currentPage - 1) * pageSize + 1 %>–<%= Math.min(currentPage * pageSize, totalCount) %></span>
-              dari <span class="font-semibold text-base-content/75"><%= totalCount %></span> pesan
-            </p>
-            <% if (totalPages > 1) { %>
-            <nav class="join mx-auto sm:mx-0" aria-label="Navigasi halaman pesan">
-              <% if (currentPage > 1) { %>
-              <a href="/users/messages?page=<%= currentPage - 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>&q=<%= encodeURIComponent(filterQ) %>"
-                 class="join-item btn btn-sm btn-ghost" aria-label="Halaman sebelumnya" title="Sebelumnya">‹</a>
-              <% } else { %>
-              <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">‹</span>
-              <% } %>
-              <% paginationPages.forEach(item => { %>
-                <% if (item === 'ellipsis') { %>
-                <span class="join-item btn btn-sm btn-ghost btn-disabled px-2" aria-hidden="true">…</span>
+        <div class="card bg-base-100 border border-base-300/70 shadow-sm">
+          <div class="card-body p-5">
+            <div class="flex flex-col sm:flex-row gap-3 mb-5">
+              <form method="GET" action="/users/messages" class="flex gap-2 flex-wrap">
+                <input type="text" name="q" value="<%= filterQ %>" placeholder="Cari tujuan / isi pesan…" class="input input-sm input-bordered w-56">
+                <select name="status" class="select select-sm select-bordered" onchange="this.form.submit()">
+                  <option value="" <%= filterStatus === '' ? 'selected' : '' %>>Semua Status</option>
+                  <option value="sent"    <%= filterStatus === 'sent'    ? 'selected' : '' %>>Sent</option>
+                  <option value="pending" <%= filterStatus === 'pending' ? 'selected' : '' %>>Pending</option>
+                  <option value="failed"  <%= filterStatus === 'failed'  ? 'selected' : '' %>>Failed</option>
+                </select>
+                <select name="account" class="select select-sm select-bordered" onchange="this.form.submit()">
+                  <option value="" <%= filterAccountId === '' ? 'selected' : '' %>>Semua Perangkat</option>
+                  <% userAccounts.forEach(acc => { %>
+                  <option value="<%= acc.id %>" <%= String(filterAccountId) === String(acc.id) ? 'selected' : '' %>><%= acc.name %></option>
+                  <% }) %>
+                </select>
+                <button type="submit" class="btn btn-sm btn-ghost">Filter</button>
+              </form>
+              <div class="ml-auto text-xs text-base-content/50 self-center">
+                <%= totalCount %> pesan ditemukan
+              </div>
+            </div>
+
+            <% if (outgoingMessages && outgoingMessages.length > 0) { %>
+            <div class="overflow-x-auto">
+              <table class="table table-sm">
+                <thead>
+                  <tr class="text-xs text-base-content/50">
+                    <th>Tujuan</th>
+                    <th>Pesan</th>
+                    <th>Perangkat</th>
+                    <th>Waktu</th>
+                    <th>Status</th>
+                    <th class="text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% outgoingMessages.forEach(msg => { %>
+                  <% const payload = msg.payload || {}; %>
+                  <% const textBody = payload.text || payload.message || ''; %>
+                  <% const hasMedia = Boolean(payload.media); %>
+                  <% const preview = textBody || (hasMedia ? '[Media]' : '—'); %>
+                  <% const _lbl = (typeof messageLabels !== 'undefined' && messageLabels.get(msg.id)) || { label: msg.recipient, title: msg.recipient }; %>
+                  <tr class="hover:bg-base-50" data-msg-id="<%= msg.id %>" data-msg-status="<%= msg.status %>" data-account-id="<%= msg.accountId %>">
+                    <td class="text-xs text-base-content/80 max-w-[180px] truncate" title="<%= _lbl.title || msg.recipient %>">
+                      <%= _lbl.label || msg.recipient %>
+                    </td>
+                    <td class="text-sm max-w-xs">
+                      <div class="flex items-center gap-1.5">
+                        <% if (hasMedia) { %>
+                        <span class="badge badge-info badge-xs shrink-0"><%= payload.media.type || 'media' %></span>
+                        <% } %>
+                        <span class="truncate block" title="<%= preview %>"><%= String(preview).substring(0, 60) %><%= String(preview).length > 60 ? '…' : '' %></span>
+                      </div>
+                    </td>
+                    <td class="text-xs text-base-content/60">
+                      <%= msg.WhatsAppAccount ? msg.WhatsAppAccount.name : '—' %>
+                    </td>
+                    <td class="text-xs text-base-content/50 whitespace-nowrap">
+                      <%= new Date(msg.createdAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) %>
+                    </td>
+                    <td class="msg-status-cell">
+                      <% if (msg.status === 'sent') { %>
+                      <span class="badge badge-success badge-sm">Sent</span>
+                      <% } else if (msg.status === 'failed') { %>
+                      <span class="badge badge-error badge-sm" title="<%= msg.errorMessage || '' %>">Failed</span>
+                      <% } else { %>
+                      <span class="badge badge-warning badge-sm">Pending</span>
+                      <% } %>
+                    </td>
+                    <td class="text-right whitespace-nowrap">
+                      <div class="inline-flex items-center gap-1 msg-actions-wrap">
+                        <button type="button"
+                          class="btn btn-ghost btn-xs detail-msg-btn"
+                          data-recipient="<%= _lbl.label || msg.recipient %>"
+                          data-jid="<%= msg.recipient %>"
+                          data-device="<%= msg.WhatsAppAccount ? msg.WhatsAppAccount.name : '—' %>"
+                          data-status="<%= msg.status %>"
+                          data-time="<%= new Date(msg.createdAt).toLocaleString('id-ID') %>"
+                          data-text="<%= textBody %>"
+                          data-media="<%= hasMedia ? (payload.media.fileName || payload.media.mimetype || payload.media.type || 'Media') : '' %>"
+                          data-error="<%= msg.errorMessage || '' %>">
+                          Detail
+                        </button>
+                        <% if (msg.status === 'failed') { %>
+                        <form method="POST" action="/users/messages/<%= msg.id %>/retry" class="inline msg-action-form">
+                          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                          <button type="submit" class="btn btn-xs btn-outline btn-warning">Retry</button>
+                        </form>
+                        <% } else if (msg.status === 'pending') { %>
+                        <form method="POST" action="/users/messages/<%= msg.id %>/cancel" class="inline msg-action-form">
+                          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                          <button type="submit" class="btn btn-xs btn-ghost text-error">Batal</button>
+                        </form>
+                        <% } %>
+                      </div>
+                    </td>
+                  </tr>
+                  <% }) %>
+                </tbody>
+              </table>
+            </div>
+
+            <% if (totalCount > 0) { %>
+            <div class="mt-5 flex flex-col gap-3 border-t border-base-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+              <p class="text-xs text-base-content/55">
+                Menampilkan <span class="font-semibold text-base-content/75"><%= (currentPage - 1) * pageSize + 1 %>–<%= Math.min(currentPage * pageSize, totalCount) %></span>
+                dari <span class="font-semibold text-base-content/75"><%= totalCount %></span> pesan
+              </p>
+              <% if (totalPages > 1) { %>
+              <nav class="join mx-auto sm:mx-0" aria-label="Navigasi halaman pesan">
+                <% if (currentPage > 1) { %>
+                <a href="/users/messages?page=<%= currentPage - 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>&q=<%= encodeURIComponent(filterQ) %>"
+                   class="join-item btn btn-sm btn-ghost" aria-label="Halaman sebelumnya" title="Sebelumnya">‹</a>
                 <% } else { %>
-                <a href="/users/messages?page=<%= item %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>&q=<%= encodeURIComponent(filterQ) %>"
-                   class="join-item btn btn-sm <%= currentPage === item ? 'btn-primary' : 'btn-ghost' %>"
-                   <% if (currentPage === item) { %>aria-current="page"<% } %>><%= item %></a>
+                <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">‹</span>
                 <% } %>
-              <% }) %>
-              <% if (currentPage < totalPages) { %>
-              <a href="/users/messages?page=<%= currentPage + 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>&q=<%= encodeURIComponent(filterQ) %>"
-                 class="join-item btn btn-sm btn-ghost" aria-label="Halaman berikutnya" title="Berikutnya">›</a>
-              <% } else { %>
-              <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">›</span>
+                <% paginationPages.forEach(item => { %>
+                  <% if (item === 'ellipsis') { %>
+                  <span class="join-item btn btn-sm btn-ghost btn-disabled px-2" aria-hidden="true">…</span>
+                  <% } else { %>
+                  <a href="/users/messages?page=<%= item %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>&q=<%= encodeURIComponent(filterQ) %>"
+                     class="join-item btn btn-sm <%= currentPage === item ? 'btn-primary' : 'btn-ghost' %>"
+                     <% if (currentPage === item) { %>aria-current="page"<% } %>><%= item %></a>
+                  <% } %>
+                <% }) %>
+                <% if (currentPage < totalPages) { %>
+                <a href="/users/messages?page=<%= currentPage + 1 %>&status=<%= encodeURIComponent(filterStatus) %>&account=<%= encodeURIComponent(filterAccountId) %>&q=<%= encodeURIComponent(filterQ) %>"
+                   class="join-item btn btn-sm btn-ghost" aria-label="Halaman berikutnya" title="Berikutnya">›</a>
+                <% } else { %>
+                <span class="join-item btn btn-sm btn-ghost btn-disabled" aria-hidden="true">›</span>
+                <% } %>
+              </nav>
               <% } %>
-            </nav>
+            </div>
+            <% } %>
+
+            <% } else { %>
+            <%- include('partials/core/empty-state', {
+              emptyIcon: 'message-square',
+              emptyTitle: 'Belum ada antrean pesan',
+              emptyDesc: 'Klik tombol "New Message / Blast" di atas untuk mengirim pesan tunggal atau blast.'
+            }) %>
             <% } %>
           </div>
-          <% } %>
-
-          <% } else { %>
-          <%- include('partials/core/empty-state', {
-            emptyIcon: 'message-square',
-            emptyTitle: 'Belum ada pesan',
-            emptyDesc: 'Klik tombol "New Message" di atas untuk mengirim pesan tunggal atau blast.'
-          }) %>
-          <% } %>
         </div>
-      </div>
+      </section>
 
       <!-- Modal New Message / Blast -->
       <dialog id="compose-modal" class="modal">
@@ -202,10 +328,9 @@
           <form id="compose-form" method="POST" action="/users/messages/send?_csrf=<%= encodeURIComponent(csrfToken) %>" enctype="multipart/form-data" class="space-y-4">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 
-            <!-- Pilih Device -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="form-control">
-                <label class="label pb-1"><span class="label-text font-medium text-sm">Device Pengirim</span></label>
+                <label class="label pb-1"><span class="label-text font-medium text-sm">Perangkat Pengirim</span></label>
                 <select id="compose-account" name="accountId" class="select select-bordered select-sm w-full" required>
                   <% if (userAccounts && userAccounts.length > 0) { %>
                     <% userAccounts.forEach(acc => { %>
@@ -214,14 +339,13 @@
                             data-max-size="<%= acc.maxFileSize || defaultMaxSizeMb %>"
                             data-status="<%= acc.status %>"
                             <%= String(filterAccountId) === String(acc.id) ? 'selected' : '' %>>
-                      <%= acc.name %> (<%= acc.status === 'connected' ? 'Online' : acc.status %>)
+                      <%= acc.name %> (<%= acc.status === 'connected' ? 'Terhubung' : acc.status %>)
                     </option>
                     <% }) %>
                   <% } %>
                 </select>
               </div>
 
-              <!-- Jeda Blast Opsional -->
               <div class="form-control">
                 <label class="label pb-1"><span class="label-text font-medium text-sm">Jeda Antar Pesan (Blast)</span></label>
                 <select name="delaySeconds" class="select select-bordered select-sm w-full">
@@ -233,7 +357,6 @@
               </div>
             </div>
 
-            <!-- Pilih dari Kontak / Grup Device -->
             <div class="form-control border border-base-300 rounded-lg p-3 bg-base-200/40">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <span class="text-sm font-medium">Pilih dari Kontak / Grup</span>
@@ -244,7 +367,7 @@
               </div>
               <input type="text" id="compose-contact-search" placeholder="Cari nama atau nomor kontak…" class="input input-xs input-bordered w-full mb-2">
               <div id="compose-contact-list" class="max-h-40 overflow-y-auto space-y-1 bg-base-100 rounded p-2 border border-base-300/60 text-xs">
-                <span class="text-base-content/40">Memuat kontak device…</span>
+                <span class="text-base-content/40">Memuat kontak perangkat…</span>
               </div>
               <div id="selected-contacts-hidden"></div>
               <p class="text-[11px] text-base-content/50 mt-1.5">
@@ -252,7 +375,6 @@
               </p>
             </div>
 
-            <!-- Nomor / JID Manual -->
             <div class="form-control">
               <label class="label pb-1">
                 <span class="label-text font-medium text-sm">Nomor / JID Manual (Opsional / Tambahan)</span>
@@ -266,7 +388,6 @@
               </label>
             </div>
 
-            <!-- Isi Pesan + {nama} -->
             <div class="form-control">
               <div class="flex items-center justify-between mb-1">
                 <span class="label-text font-medium text-sm">Isi Pesan</span>
@@ -282,7 +403,6 @@
               </div>
             </div>
 
-            <!-- Media Upload (hanya tampil bila allowMedia device aktif) -->
             <div id="compose-media-section" class="form-control hidden border border-base-300 rounded-lg p-3 bg-base-200/40">
               <label class="label pb-1">
                 <span class="label-text font-medium text-sm">Lampiran Media (Opsional)</span>
@@ -317,7 +437,7 @@
             <div><dt class="text-xs text-base-content/50">Tujuan</dt><dd id="detail-recipient" class="font-medium"></dd></div>
             <div><dt class="text-xs text-base-content/50">JID</dt><dd id="detail-jid" class="font-mono text-xs text-base-content/70"></dd></div>
             <div class="flex gap-6">
-              <div><dt class="text-xs text-base-content/50">Device</dt><dd id="detail-device" class="text-xs"></dd></div>
+              <div><dt class="text-xs text-base-content/50">Perangkat</dt><dd id="detail-device" class="text-xs"></dd></div>
               <div><dt class="text-xs text-base-content/50">Status</dt><dd id="detail-status" class="text-xs font-semibold"></dd></div>
               <div><dt class="text-xs text-base-content/50">Waktu</dt><dd id="detail-time" class="text-xs"></dd></div>
             </div>
@@ -344,32 +464,459 @@
     <%- include('partials/nav/sidebar-user') %>
   </div>
 </div>
+
 <%- include('partials/core/scripts', { loadSocketIO: true }) %>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
     const csrfValue = document.querySelector('#compose-form input[name="_csrf"]')?.value || '';
     const filterAccountId = <%= filterAccountId !== '' ? Number(filterAccountId) : 'null' %>;
 
-    // ─── Realtime Status Pesan Keluar ───────────────────────────────────────
+    // ─── View Mode Tabs (Chat WA Web vs Antrean) ────────────────────────────
+    const tabChatBtn = document.getElementById('view-tab-chat');
+    const tabQueueBtn = document.getElementById('view-tab-queue');
+    const panelChat = document.getElementById('panel-chat-view');
+    const panelQueue = document.getElementById('panel-queue-view');
+
+    const switchMainView = (mode) => {
+      const isQueue = mode === 'queue';
+      tabChatBtn?.classList.toggle('tab-active', !isQueue);
+      tabQueueBtn?.classList.toggle('tab-active', isQueue);
+      panelChat?.classList.toggle('hidden', isQueue);
+      panelQueue?.classList.toggle('hidden', !isQueue);
+    };
+    tabChatBtn?.addEventListener('click', () => switchMainView('chat'));
+    tabQueueBtn?.addEventListener('click', () => switchMainView('queue'));
+
+    // Jika URL memiliki filter status/page/q, tampilkan panel antrean otomatis agar filter terlihat
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.has('status') || urlParams.has('page') || urlParams.has('q')) {
+      switchMainView('queue');
+    }
+
+    // ─── Helper Ikon Status WA Web (SVG via createElementNS) ─────────────────
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const makeSvg = (paths, colorClass, title) => {
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 18 14');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('class', 'w-4 h-3.5 inline-block shrink-0 ' + colorClass);
+      if (title) {
+        const t = document.createElementNS(SVG_NS, 'title');
+        t.textContent = title;
+        svg.appendChild(t);
+      }
+      paths.forEach((d) => {
+        const p = document.createElementNS(SVG_NS, 'path');
+        p.setAttribute('d', d);
+        p.setAttribute('stroke', 'currentColor');
+        p.setAttribute('stroke-width', '1.8');
+        p.setAttribute('stroke-linecap', 'round');
+        p.setAttribute('stroke-linejoin', 'round');
+        svg.appendChild(p);
+      });
+      return svg;
+    };
+
+    const createWaReceiptIcon = (status) => {
+      if (status === 'pending') {
+        return makeSvg(['M9 3.5v3.7l2.4 1.4', 'M9 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11z'], 'text-base-content/50', 'Menunggu antrean');
+      }
+      if (status === 'sent') {
+        return makeSvg(['M3 7.5l3.5 3.5L14 3.5'], 'text-base-content/55', 'Terkirim ke server (Ceklis 1)');
+      }
+      if (status === 'delivered') {
+        return makeSvg(['M1.5 7.5l3.2 3.3L11.5 3.5', 'M6.5 7.5l3.2 3.3L16.5 3.5'], 'text-base-content/60', 'Terkirim ke perangkat (Ceklis 2)');
+      }
+      if (status === 'read') {
+        return makeSvg(['M1.5 7.5l3.2 3.3L11.5 3.5', 'M6.5 7.5l3.2 3.3L16.5 3.5'], 'text-sky-500', 'Dibaca (Ceklis 2 Biru)');
+      }
+      if (status === 'failed') {
+        return makeSvg(['M9 2L16 13H2L9 2z', 'M9 6.2v3'], 'text-error', 'Gagal dikirim');
+      }
+      return null;
+    };
+
+    // ─── State & Elements Chat WA Web 2-Panel ───────────────────────────────
+    const chatAccountFilter = document.getElementById('chat-account-filter');
+    const chatSearchInput = document.getElementById('chat-search-input');
+    const chatListEl = document.getElementById('chat-list');
+    const chatSidebarPane = document.getElementById('chat-sidebar-pane');
+    const chatThreadPane = document.getElementById('chat-thread-pane');
+    const chatEmptyState = document.getElementById('chat-empty-state');
+    const chatActiveView = document.getElementById('chat-active-view');
+    const chatBackBtn = document.getElementById('chat-back-btn');
+    const chatMessagesScroll = document.getElementById('chat-messages-scroll');
+    const quickChatForm = document.getElementById('quick-chat-form');
+    const quickChatText = document.getElementById('quick-chat-text');
+    const quickChatFile = document.getElementById('quick-chat-file');
+    const quickChatAttachBtn = document.getElementById('quick-chat-attach-btn');
+    const quickChatFileBar = document.getElementById('quick-chat-file-bar');
+    const quickChatFileName = document.getElementById('quick-chat-file-name');
+    const quickChatError = document.getElementById('quick-chat-error');
+
+    let activeChat = null; // { accountId, jid, allowMedia }
+    let loadedChats = [];
+    let currentThreadItems = [];
+
+    const fmtChatTime = (iso) => {
+      if (!iso) return '';
+      const d = new Date(iso);
+      const now = new Date();
+      if (d.toDateString() === now.toDateString()) {
+        return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+      }
+      return d.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' });
+    };
+
+    const fmtBubbleTime = (iso) => {
+      if (!iso) return '';
+      return new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    };
+
+    const renderChatList = () => {
+      if (!chatListEl) return;
+      if (!Array.isArray(loadedChats) || loadedChats.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'p-6 text-center text-xs text-base-content/45';
+        empty.textContent = 'Belum ada percakapan ditemukan.';
+        chatListEl.replaceChildren(empty);
+        return;
+      }
+
+      const nodes = loadedChats.map((c) => {
+        const isSelected = activeChat && Number(activeChat.accountId) === Number(c.accountId) && activeChat.jid === c.jid;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'w-full text-left px-3.5 py-3 flex items-center gap-3 hover:bg-base-200/70 transition-colors ' +
+          (isSelected ? 'bg-primary/10 border-l-2 border-primary' : '');
+        btn.addEventListener('click', () => openChatThread(c.accountId, c.jid));
+
+        const avatar = document.createElement('div');
+        avatar.className = 'avatar placeholder shrink-0';
+        const avatarCircle = document.createElement('div');
+        avatarCircle.className = 'bg-brand-100 text-brand-700 rounded-full w-10';
+        const avatarTxt = document.createElement('span');
+        avatarTxt.className = 'text-sm font-bold';
+        avatarTxt.textContent = (c.label || c.jid || '?').charAt(0).toUpperCase();
+        avatarCircle.appendChild(avatarTxt);
+        avatar.appendChild(avatarCircle);
+
+        const body = document.createElement('div');
+        body.className = 'min-w-0 flex-1';
+
+        const topRow = document.createElement('div');
+        topRow.className = 'flex items-center justify-between gap-2';
+        const title = document.createElement('span');
+        title.className = 'font-semibold text-sm text-base-content truncate';
+        title.textContent = c.label || c.jid;
+        const time = document.createElement('span');
+        time.className = 'text-[10px] text-base-content/50 shrink-0';
+        time.textContent = fmtChatTime(c.lastIso);
+        topRow.appendChild(title);
+        topRow.appendChild(time);
+
+        const previewRow = document.createElement('div');
+        previewRow.className = 'flex items-center gap-1.5 mt-0.5 text-xs text-base-content/60';
+        if (c.lastDirection === 'outgoing' && c.lastStatus) {
+          const tick = createWaReceiptIcon(c.lastStatus);
+          if (tick) previewRow.appendChild(tick);
+        }
+        const previewTxt = document.createElement('span');
+        previewTxt.className = 'truncate flex-1';
+        previewTxt.textContent = c.lastText || '—';
+        previewRow.appendChild(previewTxt);
+
+        if (c.failedCount > 0) {
+          const failBadge = document.createElement('span');
+          failBadge.className = 'badge badge-error badge-xs shrink-0';
+          failBadge.textContent = String(c.failedCount) + ' gagal';
+          previewRow.appendChild(failBadge);
+        } else if (c.pendingCount > 0) {
+          const pendBadge = document.createElement('span');
+          pendBadge.className = 'badge badge-warning badge-xs shrink-0';
+          pendBadge.textContent = String(c.pendingCount);
+          previewRow.appendChild(pendBadge);
+        }
+
+        const subRow = document.createElement('div');
+        subRow.className = 'flex items-center gap-1.5 mt-1 text-[10px] text-base-content/45';
+        const devTxt = document.createElement('span');
+        devTxt.className = 'truncate';
+        devTxt.textContent = c.accountName + (c.phone ? ' • ' + c.phone : '');
+        subRow.appendChild(devTxt);
+        if (c.isPaused) {
+          const pausedBadge = document.createElement('span');
+          pausedBadge.className = 'badge badge-warning badge-xs ml-auto';
+          pausedBadge.textContent = 'Bot Dijeda';
+          subRow.appendChild(pausedBadge);
+        }
+
+        body.appendChild(topRow);
+        body.appendChild(previewRow);
+        body.appendChild(subRow);
+
+        btn.appendChild(avatar);
+        btn.appendChild(body);
+        return btn;
+      });
+      chatListEl.replaceChildren(...nodes);
+    };
+
+    const loadChats = async () => {
+      try {
+        const qs = new URLSearchParams();
+        if (chatAccountFilter?.value) qs.set('account', chatAccountFilter.value);
+        if (chatSearchInput?.value?.trim()) qs.set('q', chatSearchInput.value.trim());
+        const res = await fetch('/users/messages/chats?' + qs.toString());
+        if (!res.ok) return;
+        const data = await res.json();
+        loadedChats = Array.isArray(data.chats) ? data.chats : [];
+        renderChatList();
+      } catch (_) { }
+    };
+
+    const renderChatThread = (scrollToBottom = true) => {
+      if (!chatMessagesScroll) return;
+      if (!Array.isArray(currentThreadItems) || currentThreadItems.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'text-center text-xs text-base-content/45 py-10';
+        empty.textContent = 'Belum ada pesan pada percakapan ini.';
+        chatMessagesScroll.replaceChildren(empty);
+        return;
+      }
+
+      const nodes = currentThreadItems.map((item) => {
+        const isOut = item.direction === 'outgoing';
+        const wrap = document.createElement('div');
+        wrap.className = 'flex ' + (isOut ? 'justify-end' : 'justify-start');
+        if (item.source === 'queue' && item.id) wrap.dataset.queueId = String(item.id);
+        if (item.messageId) wrap.dataset.waMessageId = String(item.messageId);
+
+        const bubble = document.createElement('div');
+        bubble.className = 'max-w-[82%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 shadow-sm text-sm ' +
+          (isOut
+            ? 'bg-emerald-100/90 text-slate-800 border border-emerald-200/80 rounded-tr-sm'
+            : 'bg-base-100 text-base-content border border-base-300/60 rounded-tl-sm');
+
+        if (!isOut && item.senderName && activeChat?.jid?.endsWith('@g.us')) {
+          const sender = document.createElement('div');
+          sender.className = 'text-[11px] font-semibold text-primary mb-0.5';
+          sender.textContent = item.senderName;
+          bubble.appendChild(sender);
+        }
+
+        if (item.mediaType && item.mediaType !== 'text') {
+          const mediaChip = document.createElement('div');
+          mediaChip.className = 'mb-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/5 text-[11px] font-mono';
+          mediaChip.textContent = '[' + item.mediaType + '] ' + (item.mediaOriginalName || 'Lampiran');
+          bubble.appendChild(mediaChip);
+        }
+
+        if (item.text) {
+          const txt = document.createElement('div');
+          txt.className = 'whitespace-pre-wrap break-words leading-snug';
+          txt.textContent = item.text;
+          bubble.appendChild(txt);
+        }
+
+        if (item.status === 'failed' && item.errorMessage) {
+          const errLine = document.createElement('div');
+          errLine.className = 'mt-1 text-[11px] text-error bg-error/10 px-2 py-0.5 rounded';
+          errLine.textContent = item.errorMessage;
+          bubble.appendChild(errLine);
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'mt-1 flex items-center justify-end gap-1.5 text-[10px] text-slate-500';
+        const timeSpan = document.createElement('span');
+        timeSpan.textContent = fmtBubbleTime(item.timestamp);
+        meta.appendChild(timeSpan);
+
+        if (isOut) {
+          const tick = createWaReceiptIcon(item.status || 'sent');
+          if (tick) meta.appendChild(tick);
+
+          if (item.source === 'queue' && item.status === 'failed') {
+            const retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'btn btn-xs btn-outline btn-warning ml-1 h-5 min-h-0 px-1.5 text-[10px]';
+            retryBtn.textContent = 'Retry';
+            retryBtn.addEventListener('click', async () => {
+              const r = await fetch('/users/messages/' + encodeURIComponent(item.id) + '/retry', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrfValue, Accept: 'application/json' },
+              });
+              if (r.ok && activeChat) openChatThread(activeChat.accountId, activeChat.jid);
+            });
+            meta.appendChild(retryBtn);
+          } else if (item.source === 'queue' && item.status === 'pending') {
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'btn btn-xs btn-ghost text-error ml-1 h-5 min-h-0 px-1.5 text-[10px]';
+            cancelBtn.textContent = 'Batal';
+            cancelBtn.addEventListener('click', async () => {
+              const r = await fetch('/users/messages/' + encodeURIComponent(item.id) + '/cancel', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrfValue, Accept: 'application/json' },
+              });
+              if (r.ok && activeChat) {
+                await openChatThread(activeChat.accountId, activeChat.jid);
+                loadChats();
+              }
+            });
+            meta.appendChild(cancelBtn);
+          }
+        }
+
+        bubble.appendChild(meta);
+        wrap.appendChild(bubble);
+        return wrap;
+      });
+
+      chatMessagesScroll.replaceChildren(...nodes);
+      if (scrollToBottom) {
+        chatMessagesScroll.scrollTop = chatMessagesScroll.scrollHeight;
+      }
+    };
+
+    const openChatThread = async (accountId, jid) => {
+      try {
+        const res = await fetch('/users/messages/thread?account=' + encodeURIComponent(accountId) + '&jid=' + encodeURIComponent(jid));
+        if (!res.ok) return;
+        const data = await res.json();
+
+        activeChat = {
+          accountId: data.account.id,
+          jid: data.contact.jid,
+          allowMedia: Boolean(data.account.allowMedia),
+        };
+        currentThreadItems = Array.isArray(data.items) ? data.items : [];
+
+        document.getElementById('chat-peer-avatar').textContent = (data.contact.label || data.contact.jid || '?').charAt(0).toUpperCase();
+        document.getElementById('chat-peer-name').textContent = data.contact.label || data.contact.jid;
+        document.getElementById('chat-peer-meta').textContent = data.contact.phone ? (data.contact.phone + ' • ' + data.contact.jid) : data.contact.jid;
+        document.getElementById('chat-device-pill').textContent = data.account.name;
+        document.getElementById('chat-paused-pill').classList.toggle('hidden', !data.contact.isPaused);
+
+        quickChatAttachBtn?.classList.toggle('hidden', !activeChat.allowMedia);
+        quickChatError?.classList.add('hidden');
+
+        chatEmptyState?.classList.add('hidden');
+        chatActiveView?.classList.remove('hidden');
+
+        // Mobile responsive toggle: tampilkan panel thread kanan
+        chatSidebarPane?.classList.add('hidden', 'md:flex');
+        chatThreadPane?.classList.remove('hidden');
+        chatThreadPane?.classList.add('flex');
+
+        renderChatThread(true);
+        renderChatList();
+      } catch (_) { }
+    };
+
+    chatBackBtn?.addEventListener('click', () => {
+      chatSidebarPane?.classList.remove('hidden');
+      chatThreadPane?.classList.add('hidden');
+    });
+
+    let searchDebounceTimer = null;
+    chatSearchInput?.addEventListener('input', () => {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(loadChats, 250);
+    });
+    chatAccountFilter?.addEventListener('change', loadChats);
+
+    quickChatAttachBtn?.addEventListener('click', () => quickChatFile?.click());
+    quickChatFile?.addEventListener('change', () => {
+      const f = quickChatFile.files?.[0];
+      if (f) {
+        quickChatFileName.textContent = f.name + ' (' + Math.max(1, Math.round(f.size / 1024)) + ' KB)';
+        quickChatFileBar.classList.remove('hidden');
+      } else {
+        quickChatFileBar.classList.add('hidden');
+      }
+    });
+    document.getElementById('quick-chat-file-clear')?.addEventListener('click', () => {
+      if (quickChatFile) quickChatFile.value = '';
+      quickChatFileBar?.classList.add('hidden');
+    });
+
+    quickChatText?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        quickChatForm?.requestSubmit();
+      }
+    });
+
+    quickChatForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!activeChat) return;
+      quickChatError?.classList.add('hidden');
+
+      const textVal = (quickChatText?.value || '').trim();
+      const fileObj = quickChatFile?.files?.[0] || null;
+      if (!textVal && !fileObj) return;
+
+      const fd = new FormData();
+      fd.append('accountId', String(activeChat.accountId));
+      fd.append('recipient', activeChat.jid);
+      fd.append('text', textVal);
+      if (fileObj) fd.append('mediaFile', fileObj);
+
+      try {
+        const res = await fetch('/users/messages/send-chat?_csrf=' + encodeURIComponent(csrfValue), {
+          method: 'POST',
+          headers: { 'X-CSRF-Token': csrfValue },
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal mengirim pesan.');
+
+        quickChatText.value = '';
+        if (quickChatFile) quickChatFile.value = '';
+        quickChatFileBar?.classList.add('hidden');
+
+        if (data.item) {
+          currentThreadItems.push(data.item);
+          renderChatThread(true);
+          loadChats();
+        }
+      } catch (err) {
+        quickChatError.textContent = err.message;
+        quickChatError.classList.remove('hidden');
+      }
+    });
+
+    // Muat daftar chat saat halaman dibuka
+    loadChats();
+
+    // ─── Realtime Status Antrean & Receipt WA Web (Socket.IO) ───────────────
     const kpiEls = {
       total: document.getElementById('kpi-total'),
       sent: document.getElementById('kpi-sent'),
       pending: document.getElementById('kpi-pending'),
       failed: document.getElementById('kpi-failed'),
     };
+    const kpiMiniEls = {
+      sent: document.getElementById('kpi-sent-mini'),
+      pending: document.getElementById('kpi-pending-mini'),
+      failed: document.getElementById('kpi-failed-mini'),
+    };
 
     const adjustKpiCounter = (status, delta) => {
-      const el = kpiEls[status];
-      if (!el) return;
-      const cur = parseInt(el.textContent || '0', 10) || 0;
-      el.textContent = String(Math.max(0, cur + delta));
+      [kpiEls[status], kpiMiniEls[status]].forEach((el) => {
+        if (!el) return;
+        const cur = parseInt(el.textContent || '0', 10) || 0;
+        el.textContent = String(Math.max(0, cur + delta));
+      });
     };
 
     const setKpiCounts = (counts) => {
       if (!counts) return;
       ['total', 'sent', 'pending', 'failed'].forEach((k) => {
-        if (kpiEls[k] && typeof counts[k] === 'number') {
-          kpiEls[k].textContent = String(counts[k]);
+        if (typeof counts[k] === 'number') {
+          if (kpiEls[k]) kpiEls[k].textContent = String(counts[k]);
+          if (kpiMiniEls[k]) kpiMiniEls[k].textContent = String(counts[k]);
         }
       });
     };
@@ -467,9 +1014,7 @@
           });
         }
         if (data.kpiCounts) setKpiCounts(data.kpiCounts);
-      } catch (_) {
-        // Diam saat jaringan sementara tidak tersedia
-      } finally {
+      } catch (_) { } finally {
         syncInFlight = false;
       }
     };
@@ -477,25 +1022,116 @@
     if (typeof socket !== 'undefined') {
       socket.on('outgoing-message-status', (data) => {
         if (!data || !data.id || !data.status) return;
-        if (filterAccountId !== null && Number(data.accountId) !== filterAccountId) return;
-
-        const row = document.querySelector('tr[data-msg-id="' + CSS.escape(String(data.id)) + '"]');
-        if (row) {
-          applyRowStatusUpdate(row, data.status, data.errorMessage, { updateKpi: true });
-        } else {
-          syncVisiblePendingStatuses();
+        if (filterAccountId === null || Number(data.accountId) === filterAccountId) {
+          const row = document.querySelector('tr[data-msg-id="' + CSS.escape(String(data.id)) + '"]');
+          if (row) applyRowStatusUpdate(row, data.status, data.errorMessage, { updateKpi: true });
+          else syncVisiblePendingStatuses();
         }
+
+        if (activeChat && Number(data.accountId) === Number(activeChat.accountId)) {
+          const idx = currentThreadItems.findIndex((it) => it.source === 'queue' && Number(it.id) === Number(data.id));
+          if (idx >= 0) {
+            currentThreadItems[idx].status = data.status;
+            currentThreadItems[idx].errorMessage = data.errorMessage || null;
+            if (data.waMessageId) {
+              currentThreadItems[idx].source = 'message';
+              currentThreadItems[idx].messageId = data.waMessageId;
+            }
+            renderChatThread(false);
+          }
+        }
+        loadChats();
+      });
+
+      socket.on('new-message', (msg) => {
+        if (!msg) return;
+        const peerJid = msg.direction === 'incoming' ? msg.from : msg.to;
+        if (activeChat && Number(msg.accountId) === Number(activeChat.accountId) && peerJid === activeChat.jid) {
+          const exists = currentThreadItems.some((it) => it.messageId && it.messageId === msg.messageId);
+          if (!exists) {
+            currentThreadItems.push({
+              source: 'message',
+              id: msg.id,
+              messageId: msg.messageId,
+              direction: msg.direction,
+              text: msg.content || '',
+              mediaUrl: msg.mediaUrl || null,
+              mediaOriginalName: msg.mediaOriginalName || null,
+              mediaType: msg.type || 'text',
+              status: msg.status || (msg.direction === 'incoming' ? 'received' : 'sent'),
+              errorMessage: null,
+              timestamp: msg.timestamp || msg.createdAt || new Date().toISOString(),
+              senderName: msg.senderName || null,
+            });
+            renderChatThread(true);
+          }
+        }
+        loadChats();
+      });
+
+      socket.on('message-receipt-update', (data) => {
+        if (!data || !data.messageId || !data.status) return;
+        if (activeChat && Number(data.accountId) === Number(activeChat.accountId)) {
+          let changed = false;
+          currentThreadItems.forEach((it) => {
+            if (it.messageId && it.messageId === data.messageId) {
+              it.status = data.status;
+              changed = true;
+            }
+          });
+          if (changed) renderChatThread(false);
+        }
+        loadChats();
       });
 
       socket.on('connect', () => {
         syncVisiblePendingStatuses();
+        loadChats();
       });
     }
 
-    // Sinkronisasi awal apabila worker menyelesaikan antrean saat halaman sedang redirect
     syncVisiblePendingStatuses();
 
-    // ─── Detail Modal ───────────────────────────────────────────────────────
+    // ─── Retry / Batal antrean via AJAX tanpa reload halaman ────────────────
+    document.getElementById('panel-queue-view')?.addEventListener('submit', async (ev) => {
+      const form = ev.target.closest('.msg-action-form');
+      if (!form) return;
+      ev.preventDefault();
+      const btn = form.querySelector('button[type="submit"]');
+      const isRetry = form.action.includes('/retry');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(form.action, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            ...(csrfValue ? { 'CSRF-Token': csrfValue } : {}),
+          },
+          body: new URLSearchParams(new FormData(form)),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          alert(data.error || 'Gagal memproses aksi pesan.');
+          return;
+        }
+        const row = form.closest('tr[data-msg-id]');
+        if (isRetry) {
+          if (row) applyRowStatusUpdate(row, 'pending', '', { updateKpi: true });
+        } else if (row) {
+          adjustKpiCounter('pending', -1);
+          adjustKpiCounter('total', -1);
+          row.remove();
+        }
+        loadChats();
+      } catch (_) {
+        alert('Terjadi kesalahan jaringan.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // ─── Detail Modal (untuk Tab Antrean) ───────────────────────────────────
     const detailModal = document.getElementById('detail-modal');
     const closeDetail = () => detailModal?.close();
     document.getElementById('close-detail-btn')?.addEventListener('click', closeDetail);
@@ -593,7 +1229,7 @@
         const empty = document.createElement('span');
         empty.className = 'text-base-content/40 block py-1';
         empty.textContent = loadedContacts.length === 0
-          ? 'Belum ada kontak tersinkron di device ini.'
+          ? 'Belum ada kontak tersinkron di perangkat ini.'
           : 'Tidak ada kontak yang cocok.';
         contactListEl.replaceChildren(empty);
         return;
@@ -652,7 +1288,7 @@
 
       const loading = document.createElement('span');
       loading.className = 'text-base-content/40';
-      loading.textContent = 'Memuat kontak device…';
+      loading.textContent = 'Memuat kontak perangkat…';
       contactListEl.replaceChildren(loading);
 
       try {
@@ -675,7 +1311,7 @@
         loadedContacts = [];
         const errSpan = document.createElement('span');
         errSpan.className = 'text-error';
-        errSpan.textContent = 'Gagal memuat kontak device.';
+        errSpan.textContent = 'Gagal memuat kontak perangkat.';
         contactListEl.replaceChildren(errSpan);
       }
     };

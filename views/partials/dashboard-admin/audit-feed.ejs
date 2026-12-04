@@ -12,12 +12,12 @@
     <ul class="space-y-3">
       <% auditLogs.slice(0,6).forEach(log => { %>
       <li class="flex items-start gap-3">
-        <div class="bg-base-200 rounded-full p-1 shrink-0 mt-0.5">
-          <i data-lucide="activity" class="w-3.5 h-3.5 text-base-content/40"></i>
+        <div class="rounded-full p-1.5 shrink-0 mt-0.5 <%= log.status === 'failed' ? 'bg-error/10 text-error' : log.status === 'pending' ? 'bg-warning/10 text-warning' : 'bg-base-200 text-base-content/50' %>">
+          <i data-lucide="<%= log.status === 'failed' ? 'alert-circle' : log.status === 'received' ? 'arrow-down-left' : 'send' %>" class="w-3.5 h-3.5"></i>
         </div>
         <div class="flex-1 min-w-0">
-          <p class="text-sm text-base-content/80"><span class="font-medium"><%= log.user %></span> — <%= log.action %></p>
-          <p class="text-xs text-base-content/40"><%= log.time %><% if (log.ip) { %> · <%= log.ip %><% } %></p>
+          <p class="text-sm text-base-content/80 truncate"><span class="font-medium"><%= log.user %></span> — <%= log.action %></p>
+          <p class="text-xs text-base-content/40"><%= log.time %><% if (log.status) { %> · <span class="uppercase"><%= log.status %></span><% } %></p>
         </div>
       </li>
       <% }) %>

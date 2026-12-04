@@ -1,5 +1,5 @@
 'use strict';
-const { WhatsAppAccount, OutgoingMessage, Message, User, sequelize } = require('../models');
+const { WhatsAppAccount, OutgoingMessage, Message, User, AgentConfig, sequelize } = require('../models');
 const { Op } = require('sequelize');
 const { generateSessionId } = require('../services/session-id.service');
 const { generatePlainApiKey } = require('../services/api-auth.helper');
@@ -13,6 +13,11 @@ exports.getDevices = async (req, res, next) => {
   try {
     const devices = await WhatsAppAccount.findAll({
       where: { userId: req.user.id },
+      include: [{
+        model: AgentConfig,
+        attributes: ['isEnabled', 'routingMode'],
+        required: false,
+      }],
       order: [['createdAt', 'DESC']]
     });
     const sessionLimit = req.user.sessionLimit ?? 1;

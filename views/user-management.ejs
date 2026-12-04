@@ -14,8 +14,35 @@
       <%- include('partials/core/flash-alert') %>
       <%- include('partials/core/page-header', {
         pageTitle: 'User Management',
-        pageSubtitle: 'Kelola role dan batas device pengguna.'
+        pageSubtitle: 'Kelola role, batas device, dan izin AI Agent pengguna.'
       }) %>
+
+      <!-- Ringkasan Kuota Akun Admin Sendiri -->
+      <div class="card bg-base-100 border border-base-300/70 shadow-sm mb-5" data-self-card="<%= user.id %>">
+        <div class="card-body p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 class="font-semibold text-sm text-base-content flex items-center gap-2">
+              <i data-lucide="bot" class="w-4 h-4 text-primary"></i>
+              Akun Anda (<%= user.email %>)
+            </h3>
+            <p class="text-xs text-base-content/50 mt-0.5">
+              Device: <span class="font-mono"><%= typeof currentUserDeviceCount !== 'undefined' ? currentUserDeviceCount : 0 %> / <span id="self-session-limit"><%= user.sessionLimit %></span></span>
+              · AI Agent hari ini: <span class="font-mono"><span id="self-agent-usage"><%= user.agentDailyUsed || 0 %> / <%= user.agentDailyLimit ?? 100 %></span></span> balasan
+            </p>
+          </div>
+          <form method="POST" action="/admin/users/update-agent/<%= user.id %>" class="admin-user-ajax-form flex flex-wrap items-center gap-2" data-form-kind="agent" data-user-id="<%= user.id %>">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <label class="label cursor-pointer gap-2 py-0">
+              <input type="checkbox" name="canUseAgent" value="true" class="toggle toggle-primary toggle-sm" <%= user.canUseAgent ? 'checked' : '' %> />
+              <span class="text-xs font-medium">Izin AI Agent</span>
+            </label>
+            <input type="number" name="agentDailyLimit" min="0" max="100000" value="<%= user.agentDailyLimit ?? 100 %>"
+                   title="Limit Harian AI Agent"
+                   class="input input-xs input-bordered w-24 text-center" />
+            <button type="submit" class="btn btn-xs btn-primary">Simpan</button>
+          </form>
+        </div>
+      </div>
 
       <div class="card bg-base-100 border border-base-300/70 shadow-sm"
            x-data="{
@@ -60,14 +87,18 @@
                   <th>Pengguna</th>
                   <th>Role</th>
                   <th>Device / Kuota</th>
+                  <th>AI Agent</th>
                   <th>Bergabung</th>
-                  <th class="text-right">Ubah Kuota Device</th>
+                  <th class="text-right">Ubah Role</th>
+                  <th class="text-right">Kuota Device</th>
+                  <th class="text-right">Izin &amp; Limit AI Agent</th>
                 </tr>
               </thead>
               <tbody>
                 <% if (typeof users !== 'undefined' && users.length > 0) { %>
                   <% users.forEach(u => { %>
                   <tr class="hover:bg-base-50"
+                      data-user-id="<%= u.id %>"
                       data-name="<%= u.name || '' %>"
                       data-email="<%= u.email || '' %>"
                       data-role="<%= u.role || 'user' %>"
@@ -80,35 +111,63 @@
                           </div>
                         </div>
                         <div>
-                          <div class="font-medium text-sm text-base-content"><%= u.name || u.email %></div>
+                          <div class="font-medium text-sm text-base-content flex items-center gap-1.5">
+                            <span><%= u.name || u.email %></span>
+                            <% if (u.id === user.id) { %><span class="badge badge-info badge-outline badge-xs">Anda</span><% } %>
+                          </div>
                           <div class="text-xs text-base-content/40"><%= u.email %></div>
                         </div>
                       </div>
                     </td>
                     <td>
-                      <span class="badge badge-sm <%= u.role === 'admin' ? 'badge-primary' : 'badge-ghost' %>">
+                      <span class="user-role-badge badge badge-sm <%= u.role === 'admin' ? 'badge-primary' : 'badge-ghost' %>">
                         <%= u.role %>
                       </span>
                     </td>
                     <td class="text-xs font-mono text-base-content/70">
-                      <%= u.WhatsAppAccounts ? u.WhatsAppAccounts.length : 0 %> / <%= u.sessionLimit %>
+                      <span class="user-device-used"><%= u.WhatsAppAccounts ? u.WhatsAppAccounts.length : 0 %></span> / <span class="user-device-limit"><%= u.sessionLimit %></span>
+                    </td>
+                    <td class="text-xs">
+                      <span class="user-agent-badge badge badge-xs <%= u.canUseAgent ? 'badge-success' : 'badge-ghost' %>"><%= u.canUseAgent ? 'Aktif' : 'Nonaktif' %></span>
+                      <span class="user-agent-usage block font-mono text-[11px] text-base-content/50 mt-0.5"><%= u.agentDailyUsed || 0 %> / <%= u.agentDailyLimit ?? 100 %></span>
                     </td>
                     <td class="text-xs text-base-content/50">
                       <%= u.createdAt ? new Date(u.createdAt).toLocaleDateString('id-ID') : '\u2014' %>
                     </td>
                     <td class="text-right">
-                      <form method="POST" action="/admin/users/update-limit/<%= u.id %>" class="inline-flex items-center justify-end gap-1.5">
+                      <form method="POST" action="/admin/users/update-role/<%= u.id %>" class="admin-user-ajax-form inline-flex items-center justify-end gap-1.5" data-form-kind="role" data-user-id="<%= u.id %>">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <select name="role" class="select select-xs select-bordered" <%= u.id === user.id ? 'disabled title="Tidak dapat mengubah role akun sendiri"' : '' %>>
+                          <option value="user" <%= u.role === 'user' ? 'selected' : '' %>>user</option>
+                          <option value="admin" <%= u.role === 'admin' ? 'selected' : '' %>>admin</option>
+                        </select>
+                        <button type="submit" class="btn btn-xs btn-ghost border border-base-300" <%= u.id === user.id ? 'disabled' : '' %>>Ubah</button>
+                      </form>
+                    </td>
+                    <td class="text-right">
+                      <form method="POST" action="/admin/users/update-limit/<%= u.id %>" class="admin-user-ajax-form inline-flex items-center justify-end gap-1.5" data-form-kind="limit" data-user-id="<%= u.id %>">
                         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                         <input type="number" name="sessionLimit" min="0" max="10000" value="<%= u.sessionLimit %>"
                                class="input input-xs input-bordered w-20 text-center" />
                         <button type="submit" class="btn btn-xs btn-primary">Simpan</button>
                       </form>
                     </td>
+                    <td class="text-right">
+                      <form method="POST" action="/admin/users/update-agent/<%= u.id %>" class="admin-user-ajax-form inline-flex items-center justify-end gap-1.5" data-form-kind="agent" data-user-id="<%= u.id %>">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <input type="checkbox" name="canUseAgent" value="true" title="Izinkan AI Agent"
+                               class="toggle toggle-primary toggle-xs" <%= u.canUseAgent ? 'checked' : '' %> />
+                        <input type="number" name="agentDailyLimit" min="0" max="100000" value="<%= u.agentDailyLimit ?? 100 %>"
+                               title="Limit balasan per hari"
+                               class="input input-xs input-bordered w-20 text-center" />
+                        <button type="submit" class="btn btn-xs btn-outline btn-primary">Simpan</button>
+                      </form>
+                    </td>
                   </tr>
                   <% }) %>
                 <% } else { %>
                 <tr>
-                  <td colspan="5">
+                  <td colspan="8">
                     <%- include('partials/core/empty-state', {
                       emptyIcon: 'users',
                       emptyTitle: 'Belum ada pengguna',
@@ -133,6 +192,123 @@
     <%- include('partials/nav/sidebar-admin') %>
   </div>
 </div>
-<%- include('partials/core/scripts', { loadSocketIO: false }) %>
+<div id="admin-user-toast-wrap" class="toast toast-top toast-end z-50"></div>
+<%- include('partials/core/scripts', { loadSocketIO: true }) %>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const toastWrap = document.getElementById('admin-user-toast-wrap');
+    const selfId = <%= Number(user.id) %>;
+
+    const showToast = (msg, isError = false) => {
+      if (!toastWrap || !msg) return;
+      const box = document.createElement('div');
+      box.className = 'alert py-2 px-4 shadow-md text-xs ' + (isError ? 'alert-error' : 'alert-success');
+      const span = document.createElement('span');
+      span.textContent = msg;
+      box.appendChild(span);
+      toastWrap.appendChild(box);
+      setTimeout(() => box.remove(), 3500);
+    };
+
+    const applyUserUpdate = (data) => {
+      if (!data || !data.userId) return;
+      const row = document.querySelector('tr[data-user-id="' + CSS.escape(String(data.userId)) + '"]');
+
+      if (typeof data.role === 'string' && row) {
+        row.dataset.role = data.role;
+        const roleBadge = row.querySelector('.user-role-badge');
+        if (roleBadge) {
+          roleBadge.className = 'user-role-badge badge badge-sm ' + (data.role === 'admin' ? 'badge-primary' : 'badge-ghost');
+          roleBadge.textContent = data.role;
+        }
+        const roleSelect = row.querySelector('select[name="role"]');
+        if (roleSelect) roleSelect.value = data.role;
+      }
+
+      if (typeof data.sessionLimit === 'number') {
+        if (row) {
+          const limitSpan = row.querySelector('.user-device-limit');
+          if (limitSpan) limitSpan.textContent = String(data.sessionLimit);
+          const limitInput = row.querySelector('input[name="sessionLimit"]');
+          if (limitInput) limitInput.value = String(data.sessionLimit);
+        }
+        if (Number(data.userId) === selfId) {
+          const selfLimit = document.getElementById('self-session-limit');
+          if (selfLimit) selfLimit.textContent = String(data.sessionLimit);
+        }
+      }
+
+      if (typeof data.canUseAgent === 'boolean') {
+        if (row) {
+          const badge = row.querySelector('.user-agent-badge');
+          if (badge) {
+            badge.className = 'user-agent-badge badge badge-xs ' + (data.canUseAgent ? 'badge-success' : 'badge-ghost');
+            badge.textContent = data.canUseAgent ? 'Aktif' : 'Nonaktif';
+          }
+          const usageSpan = row.querySelector('.user-agent-usage');
+          if (usageSpan && typeof data.agentDailyLimit === 'number') {
+            const used = typeof data.agentDailyUsed === 'number' ? data.agentDailyUsed : (usageSpan.textContent.split('/')[0] || '0').trim();
+            usageSpan.textContent = used + ' / ' + data.agentDailyLimit;
+          }
+          const toggle = row.querySelector('input[name="canUseAgent"]');
+          if (toggle) toggle.checked = data.canUseAgent;
+          const limitInput = row.querySelector('input[name="agentDailyLimit"]');
+          if (limitInput && typeof data.agentDailyLimit === 'number') limitInput.value = String(data.agentDailyLimit);
+        }
+        if (Number(data.userId) === selfId) {
+          const selfCard = document.querySelector('[data-self-card="' + selfId + '"]');
+          const selfToggle = selfCard?.querySelector('input[name="canUseAgent"]');
+          if (selfToggle) selfToggle.checked = data.canUseAgent;
+          const selfLimitInput = selfCard?.querySelector('input[name="agentDailyLimit"]');
+          if (selfLimitInput && typeof data.agentDailyLimit === 'number') selfLimitInput.value = String(data.agentDailyLimit);
+          const selfUsage = document.getElementById('self-agent-usage');
+          if (selfUsage && typeof data.agentDailyLimit === 'number') {
+            const used = typeof data.agentDailyUsed === 'number' ? data.agentDailyUsed : (selfUsage.textContent.split('/')[0] || '0').trim();
+            selfUsage.textContent = used + ' / ' + data.agentDailyLimit;
+          }
+        }
+      }
+    };
+
+    document.querySelectorAll('.admin-user-ajax-form').forEach((form) => {
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const csrfInput = form.querySelector('input[name="_csrf"]');
+        const submitBtn = form.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const params = new URLSearchParams(new FormData(form));
+          if (form.dataset.formKind === 'agent' && !form.querySelector('input[name="canUseAgent"]')?.checked) {
+            params.set('canUseAgent', 'false');
+          }
+          const res = await fetch(form.action, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+              ...(csrfInput ? { 'CSRF-Token': csrfInput.value } : {}),
+            },
+            body: params,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            showToast(data.error || 'Gagal menyimpan perubahan.', true);
+            return;
+          }
+          applyUserUpdate(data);
+          if (data.message) showToast(data.message);
+        } catch (_) {
+          showToast('Terjadi kesalahan jaringan.', true);
+        } finally {
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      });
+    });
+
+    if (typeof socket !== 'undefined') {
+      socket.on('admin-user-updated', applyUserUpdate);
+    }
+  });
+</script>
 </body>
 </html>

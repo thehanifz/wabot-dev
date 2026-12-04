@@ -6,7 +6,6 @@ const { escapeSqlLike } = require('../services/media-response.helper');
 const { buildDeduplicatedContactWhere } = require('../services/contact.service');
 
 const PAGE_SIZE = 20;
-const SOURCE_OPTIONS = ['pushName', 'contacts-event', 'usync', 'group-metadata'];
 const REFRESH_COOLDOWN_MS = 15 * 1000;
 const lastRefreshByUser = new Map();
 
@@ -28,7 +27,6 @@ exports.getContacts = async (req, res, next) => {
     const requestedPage = Math.max(1, parseInt(req.query.page, 10) || 1);
     const q = (typeof req.query.q === 'string' ? req.query.q : '').trim();
     const typeFilter = ['contact', 'group'].includes(req.query.type) ? req.query.type : '';
-    const sourceFilter = SOURCE_OPTIONS.includes(req.query.source) ? req.query.source : '';
 
     const userDevices = await WhatsAppAccount.findAll({
       where: { userId: req.user.id },
@@ -58,7 +56,6 @@ exports.getContacts = async (req, res, next) => {
     if (selectedDeviceId !== null) {
       const where = buildDeduplicatedContactWhere(selectedDeviceId);
       if (typeFilter) where.type = typeFilter;
-      if (sourceFilter) where.source = sourceFilter;
       if (q) {
         const safeQ = escapeSqlLike(q);
         where[Op.or] = [
@@ -96,7 +93,6 @@ exports.getContacts = async (req, res, next) => {
       paginationPages: buildPagination(page, totalPages),
       filterQ: q,
       filterType: typeFilter,
-      filterSource: sourceFilter,
       csrfToken: req.csrfToken(),
       messages: req.flash(),
     });
@@ -117,7 +113,7 @@ exports.refreshContactNames = async (req, res, next) => {
     const prevRun = lastRefreshByUser.get(req.user.id) || 0;
     if (now - prevRun < REFRESH_COOLDOWN_MS) {
       const waitSec = Math.ceil((REFRESH_COOLDOWN_MS - (now - prevRun)) / 1000);
-      req.flash('error_msg', `Tunggu ${waitSec} detik sebelum memperbarui nama lagi.`);
+      req.flash('error_msg', `Mohon tunggu ${waitSec} detik sebelum menyinkronkan kontak kembali.`);
       return res.redirect(redirectUrl);
     }
     lastRefreshByUser.set(req.user.id, now);
@@ -155,11 +151,11 @@ exports.refreshContactNames = async (req, res, next) => {
       : 0;
 
     if (!ran) {
-      req.flash('error_msg', 'Tidak ada device yang terhubung — hubungkan device dulu untuk memperbarui nama.');
+      req.flash('error_msg', 'Tidak ada perangkat yang terhubung — hubungkan perangkat terlebih dahulu untuk melakukan sinkronisasi kontak.');
     } else if (total.checked === 0) {
-      req.flash('success_msg', `Semua LID sudah terpetakan. Masih tanpa nomor HP: ${remaining}.`);
+      req.flash('success_msg', `Sinkronisasi kontak selesai: seluruh kontak telah mutakhir. Kontak tanpa nomor telepon: ${remaining}.`);
     } else {
-      req.flash('success_msg', `Perbarui nama selesai: ${total.mapped} LID terpetakan ke nomor HP (${total.named} memakai nama buku alamat), ${total.failed} gagal, ${remaining} LID masih tanpa nomor HP.`);
+      req.flash('success_msg', `Sinkronisasi kontak selesai: ${total.mapped} ID LID berhasil dipetakan ke nomor telepon (${total.named} diperbarui dari buku alamat), ${total.failed} gagal, ${remaining} masih tanpa nomor telepon.`);
     }
     return res.redirect(redirectUrl);
   } catch (err) {

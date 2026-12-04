@@ -19,7 +19,7 @@
       <% if (devices && devices.length > 0) { %>
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         <% devices.forEach(device => { %>
-        <div class="card bg-base-100 border border-base-300/70 shadow-sm hover:shadow-md transition-shadow">
+        <div class="card bg-base-100 border border-base-300/70 shadow-sm hover:shadow-md transition-shadow" data-user-device-card="<%= device.id %>">
           <div class="card-body p-5">
             <div class="flex items-start justify-between gap-3">
               <div class="flex items-center gap-3">
@@ -49,9 +49,15 @@
             </div>
 
             <div class="mt-3 pt-3 border-t border-base-200 flex items-center justify-between text-xs text-base-content/50">
-              <span>Media: <span class="font-medium <%= device.allowMedia ? 'text-success' : 'text-base-content/40' %>">
-                <%= device.allowMedia ? 'Enabled' : 'Disabled' %>
-              </span></span>
+              <div class="flex items-center gap-2">
+                <span>Media: <span class="font-medium <%= device.allowMedia ? 'text-success' : 'text-base-content/40' %>">
+                  <%= device.allowMedia ? 'Enabled' : 'Disabled' %>
+                </span></span>
+                <span>•</span>
+                <span>AI: <span class="font-medium <%= device.AgentConfig?.isEnabled ? 'text-primary' : 'text-base-content/40' %>">
+                  <%= device.AgentConfig?.isEnabled ? 'ON' : 'OFF' %>
+                </span></span>
+              </div>
               <span><%= device.lastConnectedAt ? new Date(device.lastConnectedAt).toLocaleDateString('id-ID') : 'Never' %></span>
             </div>
 
@@ -77,11 +83,21 @@
                 </button>
               </form>
 
+              <a
+                href="/users/agents?device=<%= device.id %>"
+                class="btn btn-ghost btn-sm text-primary hover:bg-primary/10"
+                title="Pengaturan AI Agent device ini"
+                aria-label="Pengaturan AI Agent <%= device.name %>">
+                <i data-lucide="bot" class="w-4 h-4"></i>
+              </a>
+
               <button
                 type="button"
                 class="btn btn-ghost btn-sm text-base-content/70 hover:text-primary"
                 data-account-id="<%= device.id %>"
                 data-account-name="<%= device.name %>"
+                title="Pengaturan Webhook & Media"
+                aria-label="Pengaturan Webhook & Media <%= device.name %>"
                 @click="openSettings($el.dataset.accountId, $el.dataset.accountName)">
                 <i data-lucide="settings" class="w-4 h-4"></i>
               </button>
@@ -99,6 +115,8 @@
                 class="btn btn-ghost btn-sm text-error <%= (device.status === 'connecting' || device.status === 'qr-code') ? 'hidden' : '' %>"
                 data-form-id="delete-device-<%= device.id %>"
                 data-device-name="<%= device.name %>"
+                title="Hapus Device"
+                aria-label="Hapus Device <%= device.name %>"
                 @click="openDeleteConfirm($el)">
                 <i data-lucide="trash-2" class="w-4 h-4"></i>
               </button>
@@ -269,12 +287,95 @@
       }
     });
 
-    // ─── Kumpulkan MIME types yang dicentang sebelum form submit ─────────────
-    document.getElementById('settings-form')?.addEventListener('submit', () => {
+    // ─── Kumpulkan MIME types + submit Settings via AJAX ────────────────────
+    const deviceToastWrap = (() => {
+      const w = document.createElement('div');
+      w.className = 'toast toast-top toast-end z-50';
+      document.body.appendChild(w);
+      return w;
+    })();
+    const showDeviceToast = (msg, isError = false) => {
+      if (!msg) return;
+      const box = document.createElement('div');
+      box.className = 'alert py-2 px-4 shadow-md text-xs ' + (isError ? 'alert-error' : 'alert-success');
+      const span = document.createElement('span');
+      span.textContent = msg;
+      box.appendChild(span);
+      deviceToastWrap.appendChild(box);
+      setTimeout(() => box.remove(), 3500);
+    };
+
+    const settingsForm = document.getElementById('settings-form');
+    settingsForm?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
       const checked = Array.from(
         document.querySelectorAll('#mimeTypeOptions input[type="checkbox"]:checked')
       ).map(cb => cb.value);
       document.getElementById('allowedMimeTypes').value = checked.join(',');
+
+      const csrfInput = settingsForm.querySelector('input[name="_csrf"]');
+      const submitBtn = settingsForm.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const res = await fetch(settingsForm.action, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            ...(csrfInput ? { 'CSRF-Token': csrfInput.value } : {}),
+          },
+          body: new URLSearchParams(new FormData(settingsForm)),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          showDeviceToast(data.error || 'Gagal menyimpan pengaturan.', true);
+          return;
+        }
+        settingsModal?.close();
+        showDeviceToast(data.message || 'Pengaturan disimpan.');
+      } catch (_) {
+        showDeviceToast('Terjadi kesalahan jaringan.', true);
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+
+    // ─── Connect / Disconnect / Cancel / Delete via AJAX + Socket.IO ────────
+    document.querySelectorAll('[id^="connect-form-"], [id^="disconnect-form-"], [id^="cancel-form-"], [id^="delete-device-"]').forEach((form) => {
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const csrfInput = form.querySelector('input[name="_csrf"]');
+        const isConnect = form.id.startsWith('connect-form-');
+        const isDelete = form.id.startsWith('delete-device-');
+        const accountId = form.id.replace(/^(connect-form-|disconnect-form-|cancel-form-|delete-device-)/, '');
+        if (isConnect) setDeviceState(accountId, 'connecting');
+        try {
+          const res = await fetch(form.action, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+              ...(csrfInput ? { 'CSRF-Token': csrfInput.value } : {}),
+            },
+            body: new URLSearchParams(new FormData(form)),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            if (isConnect) setDeviceState(accountId, 'disconnected');
+            showDeviceToast(data.error || 'Aksi gagal diproses.', true);
+            return;
+          }
+          if (isDelete) {
+            document.querySelector('[data-user-device-card="' + CSS.escape(accountId) + '"]')?.remove();
+          } else if (data.status) {
+            setDeviceState(accountId, data.status);
+          }
+          if (data.message) showDeviceToast(data.message);
+        } catch (_) {
+          if (isConnect) setDeviceState(accountId, 'disconnected');
+          showDeviceToast('Terjadi kesalahan jaringan.', true);
+        }
+      });
     });
   });
 

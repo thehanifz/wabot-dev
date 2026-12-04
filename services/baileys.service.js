@@ -17,7 +17,7 @@ const { handlePhoneNumberShare } = require('./baileys-handlers/phone-share.handl
 const { scheduleLidRefreshAfterConnect } = require('./lid-refresh.service');
 const { WhatsAppAccount, Message } = require('../models');
 const logger = require('../config/logger');
-const { emitSocketEvent, emitToUser } = require('./socket.service');
+const { emitSocketEvent, emitToUser, emitToAdmins } = require('./socket.service');
 
 const sessions = new Map();
 const connectionsInProgress = new Set();
@@ -25,6 +25,77 @@ const SESSIONS_DIR = path.join(__dirname, '..', 'whatsapp-sessions');
 
 const reconnectionAttempts = new Map();
 const connectionGenerations = new Map();
+const knownOutgoingIds = new Map(); // messageId -> expiresAt ms (anti race-condition Human Takeover)
+const KNOWN_OUTGOING_TTL_MS = 10 * 60 * 1000;
+
+const pruneKnownOutgoingIds = (now = Date.now()) => {
+    if (knownOutgoingIds.size < 200) return;
+    for (const [id, exp] of knownOutgoingIds.entries()) {
+        if (exp <= now) knownOutgoingIds.delete(id);
+    }
+};
+
+const markKnownOutgoingId = (messageId) => {
+    if (!messageId) return;
+    const now = Date.now();
+    pruneKnownOutgoingIds(now);
+    knownOutgoingIds.set(String(messageId), now + KNOWN_OUTGOING_TTL_MS);
+};
+
+const isKnownOutgoingId = (messageId) => {
+    if (!messageId) return false;
+    const exp = knownOutgoingIds.get(String(messageId));
+    if (!exp) return false;
+    if (exp <= Date.now()) {
+        knownOutgoingIds.delete(String(messageId));
+        return false;
+    }
+    return true;
+};
+
+const RECEIPT_RANK = { pending: 0, sent: 1, delivered: 2, read: 3 };
+
+/**
+ * Konversi status ack numerik Baileys (2=SERVER_ACK, 3=DELIVERY_ACK, 4=READ, 5=PLAYED)
+ * menjadi label internal tanpa menurunkan peringkat status sebelumnya.
+ */
+const mapReceiptStatus = (rawStatus, currentStatus = 'sent') => {
+    const code = Number(rawStatus);
+    let candidate = null;
+    if (code >= 4) candidate = 'read';
+    else if (code === 3) candidate = 'delivered';
+    else if (code === 2) candidate = 'sent';
+    if (!candidate) return null;
+
+    const currentRank = RECEIPT_RANK[currentStatus] ?? 0;
+    const nextRank = RECEIPT_RANK[candidate] ?? 0;
+    return nextRank > currentRank ? candidate : null;
+};
+
+const applyMessageReceiptUpdate = async (accountId, messageId, remoteJid, rawStatus) => {
+    if (!messageId) return;
+    try {
+        const msgRow = await Message.findOne({
+            where: { accountId, messageId: String(messageId), direction: 'outgoing' },
+        });
+        if (!msgRow) return;
+        const nextStatus = mapReceiptStatus(rawStatus, msgRow.status);
+        if (!nextStatus) return;
+
+        await msgRow.update({ status: nextStatus });
+        const account = await WhatsAppAccount.findByPk(accountId, { attributes: ['userId'], raw: true });
+        if (account?.userId) {
+            emitToUser(account.userId, 'message-receipt-update', {
+                accountId,
+                messageId: String(messageId),
+                remoteJid: remoteJid || msgRow.to,
+                status: nextStatus,
+            });
+        }
+    } catch (err) {
+        logger.debug(`[Receipt] Gagal update status receipt pesan ${messageId}:`, err.message);
+    }
+};
 
 // Suppress raw Signal SessionEntry console dumps from libsignal (prevents privKey/rootKey log leakage)
 const origConsoleInfo = console.info;
@@ -323,6 +394,7 @@ class BaileysService {
                             if (failedAccount) {
                                 await failedAccount.update({ status: 'disconnected', qrCode: null });
                                 emitToUser(failedAccount.userId, 'status-change', { accountId: normalizedAccountId, status: 'disconnected' });
+                                emitToAdmins('admin-device-status', { accountId: normalizedAccountId, status: 'disconnected' });
                             }
                         }
                     }
@@ -340,6 +412,39 @@ class BaileysService {
         });
 
         sock.ev.on('messages.upsert', (m) => handleMessageUpsert(m, sock, normalizedAccountId, emitSocketEvent));
+
+        // Receipt WA Web: pantau ceklis 1 (sent), ceklis 2 (delivered), dan ceklis 2 biru (read/played).
+        sock.ev.on('messages.update', async (updates) => {
+            if (!Array.isArray(updates)) return;
+            for (const item of updates) {
+                if (item?.key?.fromMe && item.key.id && item.update?.status !== undefined) {
+                    await applyMessageReceiptUpdate(
+                        normalizedAccountId,
+                        item.key.id,
+                        item.key.remoteJid,
+                        item.update.status
+                    );
+                }
+            }
+        });
+
+        sock.ev.on('message-receipt.update', async (receipts) => {
+            if (!Array.isArray(receipts)) return;
+            for (const item of receipts) {
+                if (!item?.key?.fromMe || !item.key.id || !item.receipt) continue;
+                let ack = null;
+                if (item.receipt.playedTimestamp || item.receipt.readTimestamp) ack = 4;
+                else if (item.receipt.receiptTimestamp) ack = 3;
+                if (ack !== null) {
+                    await applyMessageReceiptUpdate(
+                        normalizedAccountId,
+                        item.key.id,
+                        item.key.remoteJid,
+                        ack
+                    );
+                }
+            }
+        });
 
         // Standarisasi kontak: simpan nama kontak dari HP (contacts.upsert/update).
         sock.ev.on('contacts.upsert', (contacts) => handleContactsUpsert(contacts, normalizedAccountId));
@@ -414,6 +519,7 @@ class BaileysService {
         const account = await WhatsAppAccount.findByPk(normalizedAccountId);
         if (account) {
             emitToUser(account.userId, 'status-change', { accountId: normalizedAccountId, status: 'disconnected' });
+            emitToAdmins('admin-device-status', { accountId: normalizedAccountId, status: 'disconnected' });
         }
 
         logger.info(`Akun ${normalizedAccountId} berhasil diputuskan koneksinya dan sesi dibersihkan.`);
@@ -526,6 +632,7 @@ class BaileysService {
             }
 
             const result = await sock.sendMessage(to, messagePayload);
+            markKnownOutgoingId(result?.key?.id);
             const selfJid = sock.user?.id
                 ? `${sock.user.id.split(':')[0].split('@')[0]}@s.whatsapp.net`
                 : account.sessionId;
@@ -555,6 +662,34 @@ class BaileysService {
             logger.error(`[Baileys Service] Gagal mengirim pesan:`, error);
             throw error;
         }
+    }
+
+    static isKnownOutgoingId(messageId) {
+        return isKnownOutgoingId(messageId);
+    }
+
+    static async sendPresenceUpdate(accountId, jid, presence = 'composing') {
+        try {
+            const normalizedAccountId = parseInt(accountId, 10);
+            const sock = sessions.get(normalizedAccountId);
+            if (!sock || !sock.user || !jid) return false;
+            await sock.sendPresenceUpdate(presence, jid);
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    static mapReceiptStatus(rawStatus, currentStatus) {
+        return mapReceiptStatus(rawStatus, currentStatus);
+    }
+
+    static getActiveSessionCount() {
+        let openCount = 0;
+        for (const sock of sessions.values()) {
+            if (sock && sock.ws && sock.ws.isOpen) openCount++;
+        }
+        return openCount;
     }
 }
 

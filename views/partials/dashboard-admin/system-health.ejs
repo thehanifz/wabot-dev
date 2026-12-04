@@ -1,20 +1,29 @@
 <%# dashboard-admin/system-health.ejs %>
-<%# Variabel: healthChecks (array of {label, status, detail}) — opsional %>
+<%# Variabel: healthChecks (array of {label, status, detail}) %>
+<% const checks = typeof healthChecks !== 'undefined' && Array.isArray(healthChecks) ? healthChecks : [
+  { label: 'Database', status: 'ok', detail: 'Connected' }
+]; %>
+<% const hasError = checks.some(c => c.status === 'error'); %>
+<% const hasWarn = checks.some(c => c.status === 'warn'); %>
 <div class="card bg-base-100 border border-base-300/70 shadow-sm">
   <div class="card-body p-5">
     <div class="flex items-center justify-between mb-4">
       <h3 class="font-semibold text-base-content">System Health</h3>
+      <% if (hasError) { %>
+      <div class="badge badge-error gap-1 text-xs">
+        <span class="w-1.5 h-1.5 rounded-full bg-current"></span> Gangguan
+      </div>
+      <% } else if (hasWarn) { %>
+      <div class="badge badge-warning gap-1 text-xs">
+        <span class="w-1.5 h-1.5 rounded-full bg-current"></span> Perhatian
+      </div>
+      <% } else { %>
       <div class="badge badge-success gap-1 text-xs">
         <span class="w-1.5 h-1.5 rounded-full bg-current"></span> Operational
       </div>
+      <% } %>
     </div>
     <div class="space-y-3">
-      <% const checks = typeof healthChecks !== 'undefined' ? healthChecks : [
-        { label: 'Database', status: 'ok', detail: 'Connected' },
-        { label: 'Queue Worker', status: 'ok', detail: 'Running' },
-        { label: 'Socket.IO', status: 'ok', detail: 'Active' },
-        { label: 'Baileys Service', status: 'ok', detail: 'Initialized' }
-      ]; %>
       <% checks.forEach(check => { %>
       <div class="flex items-center justify-between py-2 border-b border-base-200 last:border-0">
         <div class="flex items-center gap-3">
